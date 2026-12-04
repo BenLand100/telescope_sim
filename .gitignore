@@ -1,0 +1,18 @@
+# Local virtual environments & reference checkouts
+chroma_venv/
+trichroma/
+
+# Python build/cache artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Generated simulation outputs & plots
+outputs/
+*.fits
+*.fit
+*.png

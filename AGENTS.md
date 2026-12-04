@@ -13,7 +13,7 @@ This file bootstraps agent sessions working in the `telescope_sim` repository.
 
 ## Environment & Tooling
 
-- **Python**: `./chroma_venv/bin/python` (Python 3.14, NumPy 2.5+, PyCUDA 2026+, pytools 2026+).
+- **Python**: `./chroma_venv/bin/python` (Python 3.14, NumPy 2.5+, SciPy, Matplotlib, Astropy, Pillow, PyCUDA 2026+, pytools 2026+).
 - **GPU / CUDA**: NVIDIA GeForce RTX 3090 (`sm_86`), CUDA 13.4 toolkit installed at `/opt/cuda` (`/opt/cuda/bin/nvcc`, `/opt/cuda/lib64/libcurand.so.10`).
 - **Command execution**:
   - CUDA/PyCUDA commands need access to `/opt/cuda` and GPU device nodes (outside the default sandbox).
@@ -73,6 +73,16 @@ Run from the repository root:
   - Focuser drawtube position, coma corrector insertion & backfocus spacing, active filter-wheel slot, and focal-plane/camera placement must be adjustable per simulation without hardcoding geometry.
 - **Stray-light & path attribution pattern**:
   - Combine lightweight GPU surface/bounce tagging during high-statistics runs ($10^7+$ photons) with `Photons.index` and deterministic Philox-4x32-10 RNG so any subset of indirect/ghost hits can be re-simulated with `photon_tracking=True` to inspect exact 3D trajectories on demand.
+- **Git commit cadence**:
+  - Make a clean git commit after each substantial change — at least once per completed phase in `IDEAS.md` (committing changes inside `chroma/` first before updating the submodule pointer in the root `telescope_sim` repo).
+
+## Session Workflow & Handoff
+
+- **Start of session**: Read `IDEAS.md` and run `git log -n 5` to see what phases are completed, what APIs exist, and what is next.
+- **End of phase / handoff**:
+  - Check off completed items in `IDEAS.md` with brief implementation summaries and file paths so the next session does not have to rediscover them.
+  - Update `AGENTS.md` whenever new verification commands, top-level packages, or component coordinate/interface conventions are established.
+- **Generated outputs**: Write rendered focal-plane PNGs, FITS files, and diagnostic plots to `outputs/` (gitignored) rather than cluttering the repository root.
 
 ## Modernization Pitfalls to Watch For
 
