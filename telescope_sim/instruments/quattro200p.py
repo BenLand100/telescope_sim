@@ -96,16 +96,17 @@ class Quattro200PConfig:
     mirror_clip_overhang: float = 3.0
     rear_light_seal: bool = True
 
-    # --- 2" Focuser & drawtube ---
+    # --- 2" Focuser & drawtube (Sky-Watcher 2" Linear Power geometry) ---
     include_focuser: bool = True
-    focal_plane_x: float = 225.0  # distance from optical axis to nominal focus
+    focal_plane_x: float = 258.0  # distance from optical axis to nominal bare focus (z_sec = 542 mm)
     drawtube_inner_diameter: float = 50.8
     drawtube_outer_diameter: float = 55.0
-    drawtube_length: float = 75.0
-    # Drawtube back (camera-side) shoulder position at travel=0 is 170 mm from axis
-    # (so at travel=0 the drawtube extends inward to x=95 mm, protruding into the OTA!).
-    drawtube_base_shoulder_x: float = 170.0
-    focuser_travel_mm: float = 15.0  # +x outward travel from racked-in position
+    drawtube_length: float = 85.0
+    # Drawtube back (camera-side) shoulder at travel=0 is 180 mm from axis (~61 mm above
+    # the 238 mm OD tube wall; at travel=0 drawtube extends inward to x=95 mm into the OTA,
+    # while at ~31 mm travel with the 4-element CC it clears the OTA wall cleanly).
+    drawtube_base_shoulder_x: float = 180.0
+    focuser_travel_mm: float = 25.0  # +x outward travel from racked-in position
 
     # --- Optional 2" 4-element coma corrector ---
     coma_corrector: Optional[ComaCorrectorConfig] = None
@@ -166,8 +167,8 @@ class Quattro200PConfig:
         """Build a ``Quattro200PConfig`` with the 4-element coma corrector at nominal focus."""
         cc = ComaCorrectorConfig() if corrector is None else corrector
         focal_length = kwargs.get("focal_length", 800.0)
-        focal_plane_x = kwargs.get("focal_plane_x", 225.0)
-        base_shoulder = kwargs.get("drawtube_base_shoulder_x", 170.0)
+        focal_plane_x = kwargs.get("focal_plane_x", 258.0)
+        base_shoulder = kwargs.get("drawtube_base_shoulder_x", 180.0)
         if "focuser_travel_mm" not in kwargs:
             z_sec = focal_length - focal_plane_x
             x_l1 = cc.nominal_primary_to_l1_mm - z_sec
