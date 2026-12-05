@@ -19,7 +19,9 @@ from chroma.sim import Simulation
 
 from telescope_sim.analysis import (
     bin_hits_to_image,
+    compute_broadband_diffraction_psf,
     compute_diffraction_psf,
+    convolve_focal_plane_with_psf,
     convolve_with_seeing,
     export_web_viewer_html,
     flat_field_vignetting,
@@ -141,41 +143,84 @@ def main():
     edge_illum = float(np.nanmean(vig.radial_profile[-3:])) * 100.0
     print(f"  APS-C corner illumination ~ {edge_illum:.1f}% of center -> {p_vig}")
 
-    # 7. Simulated APS-C Star-Field Image (with realistic coma across the frame!)
-    print("\n[6/6] Simulating APS-C synthetic star field (3,000,000 photons)...")
+    # 7. Simulated APS-C Star-Field Image with bright star + broadband 3D diffraction spikes!
+    print("\n[6/6] Simulating APS-C star field with bright star & wave-optics diffraction spikes...")
     cat_angles, cat_fluxes, cat_wls = synthetic_star_catalog(n_stars=65, seed=2026)
+    # Add 3 bright showcase stars (dominant mag ~2 star + two mag ~4-5 companions)
+    bright_angles = np.array([[-0.18, 0.08], [0.38, -0.18], [-0.48, -0.26]], dtype=np.float64)
+    bright_fluxes = np.array([120.0, 28.0, 14.0], dtype=np.float64)
+    bright_wls = np.array([530.0, 480.0, 610.0], dtype=np.float32)
+
+    all_angles = np.vstack([bright_angles, cat_angles])
+    all_fluxes = np.concatenate([bright_fluxes, cat_fluxes])
+    all_wls = np.concatenate([bright_wls, cat_wls])
+
     with Simulation(train.detector, seed=88, wavelengths=train.wavelengths) as sim:
         photons_sf = star_field(
-            3_000_000, cfg, cat_angles, fluxes=cat_fluxes, star_wavelengths=cat_wls, seed=88
+            4_000_000, cfg, all_angles, fluxes=all_fluxes, star_wavelengths=all_wls, seed=88
         )
         hits_sf = capture_focal_plane(sim, photons_sf, cfg)
-    img_sf = bin_hits_to_image(hits_sf, width_mm=cfg.detector_width_u, height_mm=cfg.detector_height_v, shape=(600, 900))
-    from scipy.ndimage import gaussian_filter
-    img_sf_disp = img_sf
-    img_sf_smooth = gaussian_filter(img_sf.data, sigma=1.2)
-    from telescope_sim.analysis.imaging import FocalPlaneImage
-    img_sf_vis = FocalPlaneImage(
-        data=img_sf_smooth.astype(np.float32),
-        u_edges_mm=img_sf.u_edges_mm,
-        v_edges_mm=img_sf.v_edges_mm,
-        pixel_size_u_um=img_sf.pixel_size_u_um,
-        pixel_size_v_um=img_sf.pixel_size_v_um,
-        n_hits_in_frame=img_sf.n_hits_in_frame,
+
+    img_sf = bin_hits_to_image(
+        hits_sf, width_mm=cfg.detector_width_u, height_mm=cfg.detector_height_v, shape=(800, 1200)
     )
+    psf_kernel, _ = compute_broadband_diffraction_psf(
+        train_psf,
+        cfg_psf,
+        wavelengths_nm=(450.0, 500.0, 550.0, 600.0, 650.0),
+        n_pupil=1025,
+        n_fft=2048,
+        seeing_fwhm_arcsec=1.3,
+        pixel_size_um=img_sf.pixel_size_u_um,
+        half_width_mm=2.4,
+    )
+    img_sf_diff = convolve_focal_plane_with_psf(img_sf, psf_kernel)
+
+    # Clip bright-star core (deep-sky sensor saturation) so 1e-4..1e-6 spider spikes pop
+    vmax_sf = float(np.max(img_sf_diff.data)) * 0.0012
     p_sf_png = save_png(
-        img_sf_vis,
+        img_sf_diff,
         out_dir / "synthetic_star_field_apsc.png",
         stretch="asinh",
-        asinh_a=0.004,
+        vmax=vmax_sf,
+        asinh_a=0.0015,
         cmap="inferno",
-        title="Simulated APS-C Star Field — Bare Quattro 200P f/4 (asinh stretch)",
+        title="Simulated APS-C Star Field — Quattro 200P f/4 (3D Diffraction Spikes)",
     )
     p_sf_fits = save_fits(
-        img_sf,
+        img_sf_diff,
         out_dir / "synthetic_star_field_apsc.fits",
         metadata={"INSTRUME": "Quattro200P", "FOCLEN": cfg.focal_length},
     )
-    print(f"  Detected {hits_sf.n_detected:,} / {hits_sf.n_emitted:,} photons -> {p_sf_png}, {p_sf_fits}")
+
+    # Zoomed 5 x 5 mm ROI centered on the brightest star showing spikes, clip flares & coma neighbors
+    u_star = cfg.focal_length * np.tan(np.deg2rad(bright_angles[0, 0]))
+    v_star = cfg.focal_length * np.tan(np.deg2rad(bright_angles[0, 1]))
+    img_zoom = bin_hits_to_image(
+        hits_sf, width_mm=5.0, height_mm=5.0, pixel_size_um=8.0, center_uv_mm=(u_star, v_star)
+    )
+    psf_zoom, _ = compute_broadband_diffraction_psf(
+        train_psf,
+        cfg_psf,
+        wavelengths_nm=(450.0, 500.0, 550.0, 600.0, 650.0),
+        n_pupil=1025,
+        n_fft=2048,
+        seeing_fwhm_arcsec=1.0,
+        pixel_size_um=img_zoom.pixel_size_u_um,
+        half_width_mm=2.2,
+    )
+    img_zoom_diff = convolve_focal_plane_with_psf(img_zoom, psf_zoom)
+    vmax_zoom = float(np.max(img_zoom_diff.data)) * 0.0005
+    p_zoom_png = save_png(
+        img_zoom_diff,
+        out_dir / "bright_star_diffraction_spikes.png",
+        stretch="asinh",
+        vmax=vmax_zoom,
+        asinh_a=0.001,
+        cmap="inferno",
+        title="Bright Star ROI (5×5 mm, 8 µm/px) — Spider Spikes & Mirror Clip Flares",
+    )
+    print(f"  Detected {hits_sf.n_detected:,} / {hits_sf.n_emitted:,} photons -> {p_sf_png}, {p_zoom_png}, {p_sf_fits}")
     print(f"\nShowcase complete in {timer() - t0:.1f} s!")
 
 

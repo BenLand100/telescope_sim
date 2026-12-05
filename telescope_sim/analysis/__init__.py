@@ -21,7 +21,9 @@ from telescope_sim.analysis.imaging import (
 )
 from telescope_sim.analysis.psf import (
     DiffractionPSF,
+    compute_broadband_diffraction_psf,
     compute_diffraction_psf,
+    convolve_focal_plane_with_psf,
     convolve_with_seeing,
     plot_diffraction_psf,
 )
@@ -49,7 +51,9 @@ __all__ = [
     "flat_field_vignetting",
     "plot_vignetting",
     "DiffractionPSF",
+    "compute_broadband_diffraction_psf",
     "compute_diffraction_psf",
+    "convolve_focal_plane_with_psf",
     "convolve_with_seeing",
     "plot_diffraction_psf",
     "launch_chroma_viewer",

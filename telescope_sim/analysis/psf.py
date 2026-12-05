@@ -8,13 +8,15 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates, zoom
+from scipy.signal import fftconvolve
 from scipy.sparse import lil_matrix
 from scipy.sparse.linalg import lsqr
 
 from chroma.event import Photons, SURFACE_DETECT
 from chroma.sim import Simulation
 
+from telescope_sim.analysis.imaging import FocalPlaneImage
 from telescope_sim.geometry.train import OpticalTrain
 from telescope_sim.instruments.quattro200p import Quattro200PConfig
 from telescope_sim.sources.illumination import field_angles_to_directions
@@ -312,3 +314,106 @@ def plot_diffraction_psf(
     fig.savefig(out_path, dpi=dpi)
     plt.close(fig)
     return out_path
+
+
+def compute_broadband_diffraction_psf(
+    train: OpticalTrain,
+    cfg: Quattro200PConfig,
+    wavelengths_nm: Tuple[float, ...] = (460.0, 510.0, 550.0, 600.0, 650.0),
+    n_pupil: int = 1025,
+    n_fft: int = 2048,
+    seeing_fwhm_arcsec: float = 1.4,
+    pixel_size_um: float = 15.0,
+    half_width_mm: float = 1.6,
+    seed: int = 42,
+) -> Tuple[np.ndarray, float]:
+    """Compute a wide-field broadband diffraction PSF (with long spider spikes & clip flares).
+
+    Traces the exact 3D Chroma pupil mask at ``n_pupil x n_pupil`` resolution so
+    the FFT Nyquist FOV spans several millimeters across the focal plane, sums
+    multiple wavelengths for smooth polychromatic spider spikes, applies
+    atmospheric seeing, and resamples onto ``pixel_size_um``.
+
+    Returns:
+        ``(kernel_2d, pixel_size_um)`` normalized to sum to 1.0.
+    """
+    train.build(update_bvh_cache=False)
+    r_max = 0.5 * cfg.primary_clear_diameter * 1.02
+    coords = np.linspace(-r_max, r_max, n_pupil, dtype=np.float64)
+    dx_mm = float(coords[1] - coords[0])
+    xx, yy = np.meshgrid(coords, coords)
+
+    n_rays = n_pupil * n_pupil
+    pos = np.column_stack(
+        [xx.ravel(), yy.ravel(), np.full(n_rays, cfg.entrance_pupil_z)]
+    ).astype(np.float32)
+    dirs = np.tile(np.array([0.0, 0.0, -1.0], dtype=np.float32), (n_rays, 1))
+    pols = np.tile(np.array([0.0, 1.0, 0.0], dtype=np.float32), (n_rays, 1))
+    wls = np.full(n_rays, 550.0, dtype=np.float32)
+
+    with Simulation(train.detector, seed=seed, wavelengths=train.wavelengths) as sim:
+        ev = next(
+            sim.simulate(
+                [Photons(pos, dirs, pols, wls)],
+                keep_photons_end=True,
+                keep_flat_hits=False,
+                run_daq=False,
+            )
+        )
+
+    det_mask = ((ev.photons_end.flags & SURFACE_DETECT) != 0).reshape(n_pupil, n_pupil)
+    inside_ap = (xx * xx + yy * yy) <= (0.5 * cfg.primary_clear_diameter) ** 2
+    pupil = (det_mask & inside_ap).astype(np.float64)
+
+    # Single 2D FFT of the real aperture mask gives the scale-invariant diffraction pattern;
+    # each wavelength scales its focal-plane pixel size linearly as lambda * f / (n_fft * dx_mm).
+    padded = np.zeros((n_fft, n_fft), dtype=np.float64)
+    padded[:n_pupil, :n_pupil] = pupil
+    psf_base = np.abs(np.fft.fftshift(np.fft.fft2(padded))) ** 2
+    psf_base /= max(float(np.sum(psf_base)), 1e-30)
+
+    # Resample & sum across wavelengths onto the target focal-plane pixel grid
+    half_px = max(16, int(round((half_width_mm * 1e3) / pixel_size_um)))
+    grid_um = (np.arange(-half_px, half_px + 1, dtype=np.float64)) * pixel_size_um
+    gu, gv = np.meshgrid(grid_um, grid_um)
+    c = 0.5 * n_fft
+
+    accum = np.zeros_like(gu, dtype=np.float64)
+    for wl_nm in wavelengths_nm:
+        px_wl_um = (float(wl_nm) * 1e-6 * cfg.focal_length / (n_fft * dx_mm)) * 1e3
+        # Map target (gu, gv) in um to fractional indices in psf_base
+        ix = c + gu / px_wl_um
+        iy = c + gv / px_wl_um
+        sample = map_coordinates(psf_base, [iy, ix], order=1, mode="constant", cval=0.0)
+        s_sum = float(np.sum(sample))
+        if s_sum > 0.0:
+            accum += sample / s_sum
+
+    accum /= max(float(np.sum(accum)), 1e-30)
+
+    if seeing_fwhm_arcsec > 0.0:
+        plate_scale_um_per_arcsec = (cfg.focal_length * 1e3) * (np.pi / (180.0 * 3600.0))
+        sigma_um = (seeing_fwhm_arcsec / 2.354820045) * plate_scale_um_per_arcsec
+        sigma_px = sigma_um / pixel_size_um
+        accum = gaussian_filter(accum, sigma=sigma_px, mode="constant")
+        accum /= max(float(np.sum(accum)), 1e-30)
+
+    return accum.astype(np.float32), float(pixel_size_um)
+
+
+def convolve_focal_plane_with_psf(
+    fp_img: FocalPlaneImage,
+    psf_kernel: np.ndarray,
+) -> FocalPlaneImage:
+    """Convolve a binned ``FocalPlaneImage`` with a focal-plane-matched PSF kernel."""
+    conv = fftconvolve(fp_img.data.astype(np.float64), psf_kernel.astype(np.float64), mode="same")
+    conv = np.maximum(conv, 0.0).astype(np.float32)
+    return FocalPlaneImage(
+        data=conv,
+        u_edges_mm=fp_img.u_edges_mm,
+        v_edges_mm=fp_img.v_edges_mm,
+        pixel_size_u_um=fp_img.pixel_size_u_um,
+        pixel_size_v_um=fp_img.pixel_size_v_um,
+        n_hits_in_frame=fp_img.n_hits_in_frame,
+    )
+

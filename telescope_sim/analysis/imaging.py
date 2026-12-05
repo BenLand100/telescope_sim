@@ -119,6 +119,8 @@ def save_png(
     stretch: str = "asinh",
     cmap: str = "inferno",
     title: Optional[str] = None,
+    vmin: Optional[float] = None,
+    vmax: Optional[float] = None,
     asinh_a: float = 0.015,
     log_a: float = 1000.0,
     dpi: int = 160,
@@ -136,7 +138,7 @@ def save_png(
         extent = None
         xlabel, ylabel = "X (px)", "Y (px)"
 
-    disp = stretch_image(raw, mode=stretch, asinh_a=asinh_a, log_a=log_a)
+    disp = stretch_image(raw, mode=stretch, vmin=vmin, vmax=vmax, asinh_a=asinh_a, log_a=log_a)
 
     fig, ax = plt.subplots(figsize=(8.0, 5.4))
     im = ax.imshow(
