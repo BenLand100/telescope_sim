@@ -95,6 +95,9 @@ class Quattro200PConfig:
     front_ring_inner_diameter: float = 216.0
     include_mirror_clips: bool = True
     mirror_clip_overhang: float = 3.0
+    include_primary_mask: bool = True
+    primary_mask_inner_diameter: float = 192.0  # masks clips & outer 4 mm primary rim
+    primary_mask_thickness: float = 2.0
     rear_light_seal: bool = True
 
     # --- 2" Focuser & drawtube (Sky-Watcher 2" Linear Power geometry) ---
@@ -120,7 +123,7 @@ class Quattro200PConfig:
     # --- Surface / coating presets ---
     mirror_coating: str = "raq"            # "raq" or "ideal"
     tube_interior: str = "matte_black"     # "matte_black", "flocking", or "ideal_absorber"
-    mirror_edges: str = "bare"             # "bare" or "blackened"
+    mirror_edges: str = "matte_black"      # "matte_black", "blackened", or "bare"
 
     # --- Visualization (Chroma 0xAARRGGBB where AA=0x00 is opaque, 0xFF is transparent) ---
     tube_alpha_hex: int = 0xCC  # ~20% opaque in Chroma viewer so internal optics are visible
@@ -205,10 +208,12 @@ def _select_tube_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
 
 
 def _select_edge_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
-    if cfg.mirror_edges == "bare":
-        return bare_glass_edge(wavelengths)
+    if cfg.mirror_edges == "matte_black":
+        return matte_black_paint(wavelengths, name="mirror_edge_matte_black")
     if cfg.mirror_edges == "blackened":
         return blackened_glass_edge(wavelengths)
+    if cfg.mirror_edges == "bare":
+        return bare_glass_edge(wavelengths)
     raise ValueError(f"Unknown mirror_edges: {cfg.mirror_edges!r}")
 
 
@@ -353,6 +358,21 @@ def build_quattro200p(
                 Solid(c_m, metal, vac, surface=anodized_surf, color=_make_color(0x00, 0x2A2A2E)),
                 category="mechanical",
             )
+
+    # --- 4b. Primary mirror aperture mask (sits above clips & primary bevel) ---
+    if cfg.include_primary_mask:
+        r_clear = 0.5 * cfg.primary_clear_diameter
+        z_edge = (r_clear * r_clear) / (4.0 * cfg.focal_length)
+        mask_z_min = z_edge + 3.6  # clears the 3 mm clips sitting at z_edge + 0.3..3.3 mm
+        mask_z_max = mask_z_min + cfg.primary_mask_thickness
+        mask_r_in = 0.5 * cfg.primary_mask_inner_diameter
+        mask_r_out = min(0.5 * cfg.primary_outer_diameter + 4.0, r_tube_in - 0.5)
+        mask_mesh = hollow_cylinder_mesh(mask_r_in, mask_r_out, mask_z_min, mask_z_max, n_phi=128)
+        train.add_component(
+            "primary_mirror_mask",
+            Solid(mask_mesh, metal, vac, surface=tube_surf, color=_make_color(0x00, 0x181C22)),
+            category="baffle",
+        )
 
     # --- 5. OTA Tube with focuser side port, baffles, front ring, rear seal ---
     if cfg.include_tube:
