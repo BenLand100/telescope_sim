@@ -27,7 +27,8 @@ from chroma.event import SURFACE_TRANSMIT
 from chroma.geometry import Solid
 
 from telescope_sim.geometry.meshes import (
-    cylinder_mesh,
+    eccentric_annulus_mesh,
+    filter_carousel_mesh,
     hollow_cylinder_mesh,
     optical_flat_mesh,
 )
@@ -242,15 +243,20 @@ class EFWConfig:
     filter_rear_ar: str = "broadband"     # "broadband", "ideal", or "uncoated"
     filter_edge: str = "blackened"        # "blackened", "bare", or "ideal_absorber"
 
-    # --- ZWO 7x2" EFW housing geometry ---
+    # --- ZWO 7x2" EFW housing & 7-slot carousel geometry ---
     efw_thickness_mm: float = 20.0        # optical path consumption (ZWO 7x2" EFW)
+    wheel_outer_diameter_mm: float = 199.0  # ZWO 7x2" EFW outer housing diameter
+    wheel_wall_thickness_mm: float = 3.0  # front/rear plate & outer rim wall thickness
+    carousel_pitch_radius_mm: float = 66.0  # distance from wheel center to filter slot centers
+    n_slots: int = 7                      # 7-slot filter carousel
     port_bore_diameter_mm: float = 50.0   # M54 clear port opening
     filter_clear_aperture_mm: float = 45.0  # 2" mounted Antlia M48x0.75 cell CA
-    filter_cell_height_mm: float = 5.0    # 2" mounted filter cell height
+    filter_cell_height_mm: float = 5.0    # 2" mounted filter cell / carousel thickness
     filter_center_offset_mm: float = 10.0 # filter center z inside the 20 mm EFW
     include_housing: bool = True
-    include_wheel_body: bool = True       # external off-axis wheel housing lobe
+    include_parked_filters: bool = True   # render the other 6 filters in their carousel slots
     efw_interior: str = "anodized"        # "anodized", "matte_black", "flocking", "ideal_absorber"
+    housing_alpha_hex: int = 0xAA         # semi-transparent in Chroma viewer so 7-slot carousel shows inside
 
     # --- Adjustable M48 spacer tube (coma corrector M48 shoulder -> EFW front) ---
     include_spacer: bool = True
@@ -373,70 +379,76 @@ def add_efw_to_train(
     z_filt_center = z_efw_start + cfg.filter_center_offset_mm
     r_port = 0.5 * cfg.port_bore_diameter_mm
     r_ca = 0.5 * cfg.filter_clear_aperture_mm
+    r_housing = 0.5 * cfg.wheel_outer_diameter_mm
+    r_cavity = r_housing - cfg.wheel_wall_thickness_mm
+    pitch_r = cfg.carousel_pitch_radius_mm
+    wheel_center_xy = (0.0, -pitch_r)
+    plate_t = cfg.wheel_wall_thickness_mm
 
-    # --- 2. ZWO 7x2" EFW housing, M54 throat & 2" M48 filter cell ---
+    # --- 2. ZWO 7x2" EFW offset circular housing & 7-slot carousel ---
     if cfg.include_housing:
-        # Coaxial optical throat (M54 clear bore -> outer boss)
-        r_boss_out = 34.0
-        throat_mesh = hollow_cylinder_mesh(
-            r_port, r_boss_out, z_efw_start, z_efw_end, n_phi=72
+        housing_color = _make_color(cfg.housing_alpha_hex, 0x262D38)
+
+        # Front plate (199 mm OD centered at (0, -66) with eccentric M54 optical port at (0, 0))
+        front_plate = eccentric_annulus_mesh(
+            r_port, r_housing, wheel_center_xy, z_efw_start, z_efw_start + plate_t, n_phi=96
         )
         train.add_component(
-            "efw_housing_throat",
-            Solid(
-                throat_mesh,
-                metal,
-                vac,
-                surface=efw_surf,
-                color=_make_color(0x22, 0x334155),
-            ),
+            "efw_front_plate",
+            Solid(front_plate, metal, vac, surface=efw_surf, color=housing_color),
             transform=base_tf,
             category="efw",
         )
-        added.append("efw_housing_throat")
+        added.append("efw_front_plate")
 
-        # 2" M48x0.75 mounted filter cell ring (45 mm clear aperture)
+        # Rear plate (199 mm OD centered at (0, -66) with eccentric M54 optical port at (0, 0))
+        rear_plate = eccentric_annulus_mesh(
+            r_port, r_housing, wheel_center_xy, z_efw_end - plate_t, z_efw_end, n_phi=96
+        )
+        train.add_component(
+            "efw_rear_plate",
+            Solid(rear_plate, metal, vac, surface=efw_surf, color=housing_color),
+            transform=base_tf,
+            category="efw",
+        )
+        added.append("efw_rear_plate")
+
+        # Outer cylindrical housing wall enclosing the 7-slot carousel cavity
+        rim_mesh = hollow_cylinder_mesh(
+            r_cavity, r_housing, z_efw_start + plate_t, z_efw_end - plate_t, n_phi=96
+        )
+        rim_tf = base_tf.compose(RigidTransform.from_parts(translation=[0.0, -pitch_r, 0.0]))
+        train.add_component(
+            "efw_outer_rim",
+            Solid(rim_mesh, metal, vac, surface=efw_surf, color=_make_color(0x22, 0x334155)),
+            transform=rim_tf,
+            category="efw",
+        )
+        added.append("efw_outer_rim")
+
+        # Internal 7-slot rotating filter carousel (slot 0 dead-center on optical axis (0, 0))
         z_cell_lo = z_filt_center - 0.5 * cfg.filter_cell_height_mm
         z_cell_hi = z_filt_center + 0.5 * cfg.filter_cell_height_mm
-        cell_mesh = hollow_cylinder_mesh(
-            r_ca + 0.05, r_port - 0.05, z_cell_lo, z_cell_hi, n_phi=72
+        carousel_r = r_cavity - 2.0
+        carousel_mesh = filter_carousel_mesh(
+            wheel_radius=carousel_r,
+            pitch_radius=pitch_r,
+            hole_radius=r_ca + 0.1,
+            n_slots=cfg.n_slots,
+            z_min=z_cell_lo,
+            z_max=z_cell_hi,
+            hub_radius=16.0,
+            n_phi_per_slot=48,
         )
         train.add_component(
-            "efw_filter_cell",
-            Solid(
-                cell_mesh,
-                metal,
-                vac,
-                surface=efw_surf,
-                color=_make_color(0x11, 0x1F2937),
-            ),
+            "efw_carousel",
+            Solid(carousel_mesh, metal, vac, surface=efw_surf, color=_make_color(0x00, 0x475569)),
             transform=base_tf,
             category="efw",
         )
-        added.append("efw_filter_cell")
+        added.append("efw_carousel")
 
-        # External off-axis 7x2" wheel housing lobe (strictly outside optical bore)
-        if cfg.include_wheel_body:
-            lobe_r = 65.0
-            lobe_mesh = cylinder_mesh(lobe_r, z_efw_start, z_efw_end, n_phi=72)
-            lobe_tf = base_tf.compose(
-                RigidTransform.from_parts(translation=[0.0, -(r_boss_out + lobe_r - 1.0), 0.0])
-            )
-            train.add_component(
-                "efw_wheel_body",
-                Solid(
-                    lobe_mesh,
-                    metal,
-                    vac,
-                    surface=efw_surf,
-                    color=_make_color(0x11, 0x262D38),
-                ),
-                transform=lobe_tf,
-                category="efw",
-            )
-            added.append("efw_wheel_body")
-
-    # --- 3. Active Antlia filter optical substrate (omitted when slot == "open") ---
+    # --- 3. Active Antlia filter in slot 0 (omitted when slot == "open") ---
     spec = cfg.active_filter_spec
     if spec is not None:
         z_f_lo = z_filt_center - 0.5 * spec.thickness_mm
@@ -467,7 +479,7 @@ def add_efw_to_train(
 
         f_colors = np.where(
             (f_tags == "front") | (f_tags == "back"),
-            np.uint32(_make_color(0x55, spec.color_rgb_hex)),
+            np.uint32(_make_color(0x44, spec.color_rgb_hex)),
             np.uint32(_make_color(0x00, 0x1E293B)),
         )
 
@@ -485,5 +497,40 @@ def add_efw_to_train(
             category="filter",
         )
         added.append(comp_name)
+
+    # --- 4. Parked filters in the other 6 carousel slots (outside the optical bore) ---
+    if cfg.include_housing and cfg.include_parked_filters:
+        slot_order = ["L", "R", "G", "B", "SII", "Ha", "OIII"]
+        active_key = cfg.canonical_filter
+        if active_key in slot_order:
+            idx0 = slot_order.index(active_key)
+            rotated = slot_order[idx0:] + slot_order[:idx0]
+            parked_keys = rotated[1:cfg.n_slots]
+        else:
+            parked_keys = slot_order[: cfg.n_slots - 1]
+
+        for slot_idx, pkey in enumerate(parked_keys, start=1):
+            pspec = ANTLIA_FILTER_SET[pkey]
+            ang = 0.5 * np.pi + slot_idx * (2.0 * np.pi / float(cfg.n_slots))
+            px = pitch_r * np.cos(ang)
+            py = -pitch_r + pitch_r * np.sin(ang)
+            z_p_lo = z_filt_center - 0.5 * pspec.thickness_mm
+            z_p_hi = z_filt_center + 0.5 * pspec.thickness_mm
+            p_mesh, _ = optical_flat_mesh(r_ca, z_p_lo, z_p_hi, n_phi=48)
+            p_tf = base_tf.compose(RigidTransform.from_parts(translation=[px, py, 0.0]))
+            pname = f"efw_parked_filter_{pspec.name}"
+            train.add_component(
+                pname,
+                Solid(
+                    p_mesh,
+                    metal,
+                    vac,
+                    surface=efw_surf,
+                    color=_make_color(0x44, pspec.color_rgb_hex),
+                ),
+                transform=p_tf,
+                category="efw",
+            )
+            added.append(pname)
 
     return added

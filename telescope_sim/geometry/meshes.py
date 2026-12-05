@@ -598,6 +598,184 @@ def optical_flat_mesh(
     return mesh, np.asarray(tags)
 
 
+def eccentric_annulus_mesh(
+    inner_radius: float,
+    outer_radius: float,
+    outer_center_xy: Tuple[float, float],
+    z_min: float,
+    z_max: float,
+    n_phi: int = 96,
+) -> Mesh:
+    """Closed circular plate centered at ``outer_center_xy`` with an eccentric hole at ``(0, 0)``.
+
+    Useful for filter-wheel front/rear housings whose circular optical port is
+    offset from the wheel axis. Requires ``hypot(*outer_center_xy) + inner_radius < outer_radius``.
+    """
+    cx, cy = float(outer_center_xy[0]), float(outer_center_xy[1])
+    dist = float(np.hypot(cx, cy))
+    if inner_radius <= 0.0 or dist + inner_radius >= outer_radius:
+        raise ValueError(
+            f"Require inner_radius > 0 and dist ({dist:.2f}) + inner_radius ({inner_radius:.2f}) "
+            f"< outer_radius ({outer_radius:.2f})"
+        )
+    if z_max <= z_min:
+        raise ValueError("Require z_max > z_min")
+
+    phis = np.linspace(0.0, 2.0 * np.pi, n_phi, endpoint=False)
+    cos_p = np.cos(phis)
+    sin_p = np.sin(phis)
+    c2 = cx * cx + cy * cy
+    r2 = outer_radius * outer_radius
+
+    # Distance from (0, 0) along (cos_p, sin_p) to outer circle centered at (cx, cy)
+    b = cx * cos_p + cy * sin_p
+    r_out = b + np.sqrt(np.maximum(b * b + (r2 - c2), 0.0))
+
+    verts = np.empty((4 * n_phi, 3), dtype=np.float32)
+    for j in range(n_phi):
+        verts[0 * n_phi + j] = [inner_radius * cos_p[j], inner_radius * sin_p[j], z_min]
+        verts[1 * n_phi + j] = [inner_radius * cos_p[j], inner_radius * sin_p[j], z_max]
+        verts[2 * n_phi + j] = [r_out[j] * cos_p[j], r_out[j] * sin_p[j], z_min]
+        verts[3 * n_phi + j] = [r_out[j] * cos_p[j], r_out[j] * sin_p[j], z_max]
+
+    tris = []
+    ib, it, ob, ot = 0, n_phi, 2 * n_phi, 3 * n_phi
+    for j in range(n_phi):
+        jn = (j + 1) % n_phi
+        # Outer wall (+r outward)
+        tris.append([ob + j, ob + jn, ot + jn])
+        tris.append([ob + j, ot + jn, ot + j])
+        # Inner hole wall (inward toward hole center)
+        tris.append([ib + j, it + jn, ib + jn])
+        tris.append([ib + j, it + j, it + jn])
+        # Top face (+z outward)
+        tris.append([it + j, ot + j, ot + jn])
+        tris.append([it + j, ot + jn, it + jn])
+        # Bottom face (-z outward)
+        tris.append([ib + j, ob + jn, ob + j])
+        tris.append([ib + j, ib + jn, ob + jn])
+
+    return Mesh(verts, np.asarray(tris, dtype=np.int32), remove_null_triangles=False)
+
+
+def filter_carousel_mesh(
+    wheel_radius: float,
+    pitch_radius: float,
+    hole_radius: float,
+    n_slots: int,
+    z_min: float,
+    z_max: float,
+    hub_radius: float = 16.0,
+    n_phi_per_slot: int = 64,
+) -> Mesh:
+    """Closed N-slot circular filter carousel centered at ``(0, -pitch_radius)``.
+
+    Slot 0 is centered at ``(0, 0)`` (the optical axis), and slots ``0..n_slots-1``
+    are spaced evenly around ``(0, -pitch_radius)`` at radius ``pitch_radius``.
+    """
+    if n_slots < 3:
+        raise ValueError("n_slots must be >= 3")
+    alpha = np.pi / float(n_slots)
+    min_half_chord = pitch_radius * np.sin(alpha)
+    if hole_radius >= min_half_chord - 0.5:
+        raise ValueError("hole_radius too large for pitch_radius and n_slots")
+    if pitch_radius + hole_radius >= wheel_radius - 0.5:
+        raise ValueError("wheel_radius too small for pitch_radius + hole_radius")
+    if hub_radius >= pitch_radius - hole_radius - 0.5:
+        raise ValueError("hub_radius overlaps filter holes")
+
+    # Build one canonical sector around slot 0 at (0, 0) with wheel center at (0, -P)
+    P = float(pitch_radius)
+    Rw = float(wheel_radius)
+    Rh = float(hub_radius)
+
+    # Exact sector corner angles relative to slot center (0, 0)
+    corners = [
+        ( Rw * np.sin(alpha),  Rw * np.cos(alpha) - P),
+        (-Rw * np.sin(alpha),  Rw * np.cos(alpha) - P),
+        ( Rh * np.sin(alpha),  Rh * np.cos(alpha) - P),
+        (-Rh * np.sin(alpha),  Rh * np.cos(alpha) - P),
+    ]
+    corner_phis = [float(np.mod(np.arctan2(cy, cx), 2.0 * np.pi)) for cx, cy in corners]
+    base_phis = np.linspace(0.0, 2.0 * np.pi, n_phi_per_slot, endpoint=False)
+    phis = np.unique(np.concatenate([base_phis, np.asarray(corner_phis)]))
+    n_p = len(phis)
+    cos_p = np.cos(phis)
+    sin_p = np.sin(phis)
+
+    r_sec = np.empty(n_p, dtype=np.float64)
+    for j in range(n_p):
+        c, s = float(cos_p[j]), float(sin_p[j])
+        cands = []
+        # 1. Outer wheel circle centered at (0, -P)
+        b = -P * s
+        disc_out = b * b + (Rw * Rw - P * P)
+        if disc_out >= 0.0:
+            t_out = b + np.sqrt(disc_out)
+            if t_out > 0.0:
+                cands.append(t_out)
+        # 2. Inner hub circle centered at (0, -P)
+        disc_in = b * b + (Rh * Rh - P * P)
+        if disc_in >= 0.0:
+            t_in = b - np.sqrt(disc_in)
+            if t_in > 0.0:
+                cands.append(t_in)
+        # 3. Right radial divider: x*cos(a) - (y + P)*sin(a) = 0
+        denom_r = c * np.cos(alpha) - s * np.sin(alpha)
+        if denom_r > 1e-9:
+            t_r = P * np.sin(alpha) / denom_r
+            if t_r > 0.0:
+                cands.append(t_r)
+        # 4. Left radial divider: -x*cos(a) - (y + P)*sin(a) = 0
+        denom_l = -c * np.cos(alpha) - s * np.sin(alpha)
+        if denom_l > 1e-9:
+            t_l = P * np.sin(alpha) / denom_l
+            if t_l > 0.0:
+                cands.append(t_l)
+        r_sec[j] = min(cands)
+
+    # Assemble canonical sector mesh
+    verts_0 = np.empty((4 * n_p, 3), dtype=np.float32)
+    for j in range(n_p):
+        verts_0[0 * n_p + j] = [hole_radius * cos_p[j], hole_radius * sin_p[j], z_min]
+        verts_0[1 * n_p + j] = [hole_radius * cos_p[j], hole_radius * sin_p[j], z_max]
+        verts_0[2 * n_p + j] = [r_sec[j] * cos_p[j], r_sec[j] * sin_p[j], z_min]
+        verts_0[3 * n_p + j] = [r_sec[j] * cos_p[j], r_sec[j] * sin_p[j], z_max]
+
+    tris_0 = []
+    ib, it, ob, ot = 0, n_p, 2 * n_p, 3 * n_p
+    for j in range(n_p):
+        jn = (j + 1) % n_p
+        tris_0.append([ob + j, ob + jn, ot + jn])
+        tris_0.append([ob + j, ot + jn, ot + j])
+        tris_0.append([ib + j, it + jn, ib + jn])
+        tris_0.append([ib + j, it + j, it + jn])
+        tris_0.append([it + j, ot + j, ot + jn])
+        tris_0.append([it + j, ot + jn, it + jn])
+        tris_0.append([ib + j, ob + jn, ob + j])
+        tris_0.append([ib + j, ib + jn, ob + jn])
+    tris_0 = np.asarray(tris_0, dtype=np.int32)
+
+    # Replicate sector n_slots times around the wheel center (0, -P)
+    meshes = []
+    for k in range(n_slots):
+        ang = k * (2.0 * np.pi / float(n_slots))
+        ck, sk = np.cos(ang), np.sin(ang)
+        v = verts_0.copy()
+        dx = v[:, 0].copy()
+        dy = v[:, 1] + P
+        v[:, 0] = ck * dx - sk * dy
+        v[:, 1] = sk * dx + ck * dy - P
+        meshes.append(Mesh(v, tris_0.copy(), remove_null_triangles=False))
+
+    # Central solid hub cylinder at (0, -P)
+    hub = cylinder_mesh(Rh + 0.05, z_min, z_max, n_phi=48)
+    hub.vertices[:, 1] -= P
+    meshes.append(hub)
+
+    return _concat_meshes(meshes)
+
+
 def knife_edge_baffle_mesh(
     inner_radius: float,
     outer_radius: float,
