@@ -22,48 +22,48 @@ General-purpose optical transport features implemented in Chroma to simulate an 
 
 ---
 
-## Phase 1 — Telescope Analyzer Core (`telescope_sim/`)
+## Phase 1 — Telescope Analyzer Core (`telescope_sim/`) *(Completed)*
 
-### [ ] Package Scaffolding & Material / Surface Library
-- **Plan**:
-  - [ ] Create `telescope_sim/` package layout: `optics/`, `geometry/`, `instruments/`, `sources/`, `analysis/`.
-  - [ ] Optical glass catalog with Sellmeier dispersion curves: Borosilicate (primary), N-BK7, FPL-51, Schott flint/crown glasses (for coma corrector), fused silica (AR window / filter substrates).
-  - [ ] Surface / coating library: RAQ ~94% Al+SiO$_2$ mirror coating, broadband AR coatings, factory matte-black tube paint (specular + diffuse), velvet flocking, black anodized aluminum, bare/beveled glass edges, silicon sensor reflectivity.
-  - [ ] Parametric smooth-normal mesh generators: paraboloid mirror, elliptical flat mirror, spherical/aspheric singlet & doublet lenses, baffled cylinders, thin spider vanes, circular/rectangular apertures.
-  - [ ] Composable `OpticalTrain` assembly placing OTA, focuser, optional coma corrector, optional filter wheel, and focal plane / camera with explicit per-run parameters.
-
----
-
-## Phase 2 — Sky-Watcher Quattro 200P OTA Model
-
-### [ ] 8" (200 mm) f/4 Imaging Newtonian (OTA Only)
-Modeled after the **Sky-Watcher Quattro 200P** with realistic internal optics and stray-light mechanics:
-- **Target reference specs**:
-  - **Primary mirror**: ~200–205 mm clear aperture, 800 mm focal length (~f/3.9–f/4.0), parabolic figure ($z = r^2 / 4f$), borosilicate glass, ~94% RAQ reflective coating, modeled edge bevel, optional mirror clips, and toggleable rear primary-cell opening vs. light-seal cap (for rear light-leak diagnosis).
-  - **Secondary mirror**: 70 mm minor-axis elliptical flat at 45° with geometric offset away from focuser and toward primary, 94% reflective face, bevel edge, secondary holder/stalk, and 4-vane spider.
-  - **OTA & baffling**: ~235–240 mm ID, ~740–800 mm length tube with internal knife-edge baffles, front aperture ring, and configurable interior coating (factory matte-black paint with realistic grazing-incidence specular sheen vs. velvet flocking).
-  - **2" Focuser**: Low-profile 2" drawtube (50.8 mm ID) with configurable drawtube travel so focus adjustment physically moves the drawtube (and any mounted corrector/camera) and accurately models drawtube protrusion into the OTA light cone (asymmetric vignetting + grazing lip reflections).
-- **Verification**:
-  - [ ] On-axis geometric focus matches 800 mm focal length to sub-micron precision with smooth normals.
-  - [ ] Off-axis coma profile matches analytical Newtonian coma ($\propto \theta / F^2$).
-  - [ ] Central obstruction (~34% linear / ~12% area) and off-axis vignetting match analytical expectations.
+### [x] Package Scaffolding & Material / Surface Library
+- **Implemented**:
+  - [x] Package layout (`telescope_sim/`): `optics/`, `geometry/`, `instruments/`, `sources/`, `analysis/` (`pyproject.toml`, editable `.pth` in `chroma_venv`).
+  - [x] Optical glass catalog (`telescope_sim/optics/materials.py`): 3-term Sellmeier dispersion for `borosilicate`, `fused_silica`, `n_bk7`, `fpl51`, `n_sf2`, `n_sf5`, `n_lak9`, `n_sk16`, plus `air`, `vacuum_lossless`, and `opaque_metal`.
+  - [x] Surface / coating library (`telescope_sim/optics/surfaces.py`): `raq_mirror_coating`, `ideal_mirror`, transmissive `broadband_ar_coating` / `ideal_ar_coating` (`SURFACE_DICHROIC`), `matte_black_paint`, `velvet_flocking`, `black_anodized_aluminum`, `bare_glass_edge`, `blackened_glass_edge`, `ideal_absorber`, `ideal_detector`, and `silicon_sensor`.
+  - [x] Parametric smooth-normal mesh generators (`telescope_sim/geometry/meshes.py`, `transforms.py`): `paraboloid_mirror_mesh`, `elliptical_mirror_mesh` (45° cylinder-cut + analytic face normal), `spherical_lens_mesh`, `hollow_cylinder_mesh`, `hollow_cylinder_arc_mesh`, `knife_edge_baffle_mesh`, `spider_vanes_mesh`, `box_mesh`, `disk_mesh`, `rect_plane_mesh`.
+  - [x] Composable `OpticalTrain` assembly (`telescope_sim/geometry/train.py`) tracking named solids, transforms, categories, and `solid_nominal_masks()` for GPU path attribution.
 
 ---
 
-## Phase 3 — Illumination Sources & Focal-Plane Imaging
+## Phase 2 — Sky-Watcher Quattro 200P OTA Model *(Completed)*
 
-### [ ] Star-Field & Flat-Field Simulation Drivers
-- **Plan**:
-  - [ ] Single collimated star (on-axis or arbitrary field angle `(theta_x, theta_y)`).
-  - [ ] Star-field generator (radial field-angle fan, uniform grid, or synthetic catalog across the ~2° APS-C field).
-  - [ ] Flat-field generator (sky flat / flat-panel illumination over entrance pupil, plus wide-angle off-axis stray-light illumination).
-  - [ ] Capture all photons reaching the focus tube / adjustable focal plane.
+### [x] 8" (200 mm) f/4 Imaging Newtonian (OTA Only)
+Implemented in `telescope_sim/instruments/quattro200p.py` (`Quattro200PConfig`, `build_quattro200p`):
+- **Primary mirror**: 200 mm clear / 205 mm OD, 800 mm FL (f/4.0) smooth-normal paraboloid, borosilicate blank, RAQ ~94% coating, bevel/edge, 3 toggleable mirror clips, toggleable rear light-seal cap.
+- **Secondary mirror**: 70 mm minor-axis 45°-cylinder-cut elliptical flat with 4.375 mm geometric offset, analytic face normal, secondary holder, and 4-vane spider.
+- **OTA & baffling**: 235 mm ID × 745 mm tube with focuser side port, 6 internal knife-edge baffles, front aperture ring, and configurable interior coating (`matte_black`, `flocking`, `ideal_absorber`).
+- **2" Focuser**: Movable 50.8 mm ID drawtube (`focuser_travel_mm`) and adjustable focal-plane defocus (`focal_plane_offset_mm`).
+- **Verification** (`tests/test_phase1_phase2.py`):
+  - [x] On-axis geometric focus matches 800 mm focal length to sub-micron precision (`RMS = 0.09 µm`).
+  - [x] Off-axis coma profile matches analytical Newtonian coma ($L_t = 3\theta f / 16 F^2$).
+  - [x] Central obstruction (~12.25% area), drawtube protrusion vignetting, and APS-C off-axis vignetting verified.
 
-### [ ] Focal-Plane Image Viewer & Optical Diagnostics
-- **Plan**:
-  - [ ] Render 2D focal-plane images (configurable pixel grid or native sensor pixels) with linear, log, and asinh stretches; export PNG / FITS.
-  - [ ] Optical diagnostics: spot diagrams vs. field angle, RMS & geometric spot radius, encircled energy (EE50 / EE80), through-focus sweep to locate best focus, and 2D / radial flat-field vignetting maps.
-  - [ ] **PSF convolution (wave-optics diffraction)**: sample the Chroma 3D model on a pupil grid per field position to extract the true transmitted pupil mask $A(u, v)$ (secondary, 4-vane spider, mirror clips, drawtube protrusion, vignetting) and wavefront OPD $W(u, v)$, compute the diffraction PSF via 2D FFT ($|\mathcal{F}\{A\,e^{i 2\pi W/\lambda}\}|^2$), and convolve (with optional atmospheric seeing) to render realistic Airy rings, spider diffraction spikes, and clip/drawtube flares alongside Monte Carlo stray light and ghosts.
+---
+
+## Phase 3 — Illumination Sources & Focal-Plane Imaging *(Completed)*
+
+### [x] Star-Field & Flat-Field Simulation Drivers
+- **Implemented** (`telescope_sim/sources/illumination.py`):
+  - [x] `single_star` (on-axis or arbitrary `(theta_x_deg, theta_y_deg)`).
+  - [x] `star_field`, `radial_star_fan`, `synthetic_star_catalog`, and `blackbody_spectrum`.
+  - [x] `flat_field` (sky/panel Lambertian flat + annular `min_half_angle_deg` stray-light illumination).
+  - [x] `capture_focal_plane` returning `FocalPlaneHits` in local `(u, v) = (z - z_sec, y)` coordinates with optional GPU `PathAttribution`.
+
+### [x] Focal-Plane Image Viewer & Optical Diagnostics
+- **Implemented** (`telescope_sim/analysis/imaging.py`, `diagnostics.py`, `psf.py`, `visualize.py`, verified in `tests/test_phase3.py` and `scripts/demo_quattro_showcase.py`):
+  - [x] 2D focal-plane binning (`bin_hits_to_image`), stretches (`linear`, `sqrt`, `log`, `asinh`), and PNG / FITS export (`save_png`, `save_fits`).
+  - [x] Optical diagnostics: `spot_diagram_sweep` + `plot_spot_diagram_grid`, RMS/geo radius & EE50/EE80/EE95, `through_focus_sweep` + `plot_through_focus`, and `flat_field_vignetting` + `plot_vignetting`.
+  - [x] Wave-optics diffraction PSF (`compute_diffraction_psf`, `convolve_with_seeing`, `plot_diffraction_psf`): extracts exact 3D Chroma transmitted pupil mask $A(x,y)$ and wavefront OPD $W(x,y)$ via masked sparse least-squares slope integration, then 2D FFT for Airy rings, spider diffraction spikes, and clip flares.
+  - [x] Geometry visualization: Chroma GPU interactive viewer (`scripts/view_quattro.py`, `launch_chroma_viewer`), technical XZ/XY/zoom cutaway PNG with Chroma-traced rays (`plot_ota_cutaway`), and self-contained Three.js interactive web 3D viewer with live cutaway slider (`export_web_viewer_html`).
 
 ---
 

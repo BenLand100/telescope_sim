@@ -1,0 +1,449 @@
+"""Sky-Watcher Quattro 200P (8" f/4 Imaging Newtonian) OTA model.
+
+Coordinate convention (Chroma native units: mm, ns, nm):
+  - Primary mirror optical axis along ``+z`` (starlight enters from ``+z`` toward ``-z``).
+  - Primary mirror vertex at ``(0, 0, 0)``.
+  - Secondary mirror at ``z = z_secondary = focal_length - focal_plane_x`` tilted 45 deg
+    to reflect the converging ``+z`` beam along ``+x`` into the 2" focuser.
+  - Focal plane centered at ``(focal_plane_x + focal_plane_offset_mm, 0, z_secondary)``
+    with local focal-plane coordinates ``(u, v) = (z - z_secondary, y)``.
+"""
+
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+from chroma.event import REFLECT_SPECULAR, SURFACE_DETECT
+from chroma.geometry import Solid
+
+from telescope_sim.geometry.meshes import (
+    box_mesh,
+    cylinder_mesh,
+    disk_mesh,
+    elliptical_mirror_mesh,
+    hollow_cylinder_arc_mesh,
+    hollow_cylinder_mesh,
+    knife_edge_baffle_mesh,
+    paraboloid_mirror_mesh,
+    rect_plane_mesh,
+    spider_vanes_mesh,
+)
+from telescope_sim.geometry.train import OpticalTrain
+from telescope_sim.geometry.transforms import RigidTransform, rotation_y
+from telescope_sim.optics.materials import (
+    DEFAULT_WAVELENGTHS,
+    borosilicate,
+    opaque_metal,
+    vacuum_lossless,
+)
+from telescope_sim.optics.surfaces import (
+    bare_glass_edge,
+    black_anodized_aluminum,
+    blackened_glass_edge,
+    ideal_absorber,
+    ideal_detector,
+    ideal_mirror,
+    matte_black_paint,
+    raq_mirror_coating,
+    velvet_flocking,
+)
+
+
+@dataclass
+class Quattro200PConfig:
+    """Parameterized Sky-Watcher Quattro 200P 8\" f/4 Imaging Newtonian specs (mm)."""
+
+    # --- Primary mirror ---
+    primary_clear_diameter: float = 200.0
+    primary_outer_diameter: float = 205.0
+    focal_length: float = 800.0
+    primary_thickness: float = 25.0
+    primary_n_rad: int = 48
+    primary_n_phi: int = 256
+    smooth_normals: bool = True
+
+    # --- Secondary mirror ---
+    secondary_minor_axis: float = 70.0
+    secondary_thickness: float = 12.0
+    secondary_bevel_width: float = 0.5
+    secondary_offset_mm: float = 4.375  # away from focuser (-x) & toward primary (-z)
+    secondary_holder_radius: float = 22.0
+    secondary_holder_length: float = 42.0
+
+    # --- Spider ---
+    include_spider: bool = True
+    spider_n_vanes: int = 4
+    spider_thickness: float = 0.8
+    spider_height: float = 25.0
+    spider_angle_offset_deg: float = 0.0  # 0 deg => vanes along +/-X, +/-Y
+
+    # --- OTA tube & baffles ---
+    include_tube: bool = True
+    tube_inner_diameter: float = 235.0
+    tube_wall_thickness: float = 1.5
+    tube_z_min: float = -55.0
+    tube_z_max: float = 690.0
+    include_baffles: bool = True
+    n_baffles: int = 6
+    baffle_inner_diameter: float = 214.0
+    include_front_ring: bool = True
+    front_ring_inner_diameter: float = 216.0
+    include_mirror_clips: bool = True
+    mirror_clip_overhang: float = 3.0
+    rear_light_seal: bool = True
+
+    # --- 2" Focuser & drawtube ---
+    include_focuser: bool = True
+    focal_plane_x: float = 225.0  # distance from optical axis to nominal focus
+    drawtube_inner_diameter: float = 50.8
+    drawtube_outer_diameter: float = 55.0
+    drawtube_length: float = 75.0
+    # Drawtube back (camera-side) shoulder position at travel=0 is 170 mm from axis
+    # (so at travel=0 the drawtube extends inward to x=95 mm, protruding into the OTA!).
+    drawtube_base_shoulder_x: float = 170.0
+    focuser_travel_mm: float = 15.0  # +x outward travel from racked-in position
+
+    # --- Focal plane detector ---
+    focal_plane_offset_mm: float = 0.0  # defocus along +x relative to focal_plane_x
+    detector_width_u: float = 23.5      # along z (APS-C width)
+    detector_height_v: float = 15.7     # along y (APS-C height)
+
+    # --- Surface / coating presets ---
+    mirror_coating: str = "raq"            # "raq" or "ideal"
+    tube_interior: str = "matte_black"     # "matte_black", "flocking", or "ideal_absorber"
+    mirror_edges: str = "bare"             # "bare" or "blackened"
+
+    # --- Visualization (Chroma 0xAARRGGBB where AA=0x00 is opaque, 0xFF is transparent) ---
+    tube_alpha_hex: int = 0xCC  # ~20% opaque in Chroma viewer so internal optics are visible
+
+    @property
+    def z_secondary(self) -> float:
+        return self.focal_length - self.focal_plane_x
+
+    @property
+    def detector_x(self) -> float:
+        return self.focal_plane_x + self.focal_plane_offset_mm
+
+    @property
+    def drawtube_x_max(self) -> float:
+        return self.drawtube_base_shoulder_x + self.focuser_travel_mm
+
+    @property
+    def drawtube_x_min(self) -> float:
+        return self.drawtube_x_max - self.drawtube_length
+
+    @property
+    def entrance_pupil_z(self) -> float:
+        return self.tube_z_max + 20.0
+
+    @property
+    def f_number(self) -> float:
+        return self.focal_length / self.primary_clear_diameter
+
+
+def _select_mirror_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
+    if cfg.mirror_coating == "ideal":
+        return ideal_mirror(wavelengths)
+    if cfg.mirror_coating == "raq":
+        return raq_mirror_coating(wavelengths)
+    raise ValueError(f"Unknown mirror_coating: {cfg.mirror_coating!r}")
+
+
+def _select_tube_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
+    if cfg.tube_interior == "matte_black":
+        return matte_black_paint(wavelengths)
+    if cfg.tube_interior == "flocking":
+        return velvet_flocking(wavelengths)
+    if cfg.tube_interior == "ideal_absorber":
+        return ideal_absorber(wavelengths)
+    raise ValueError(f"Unknown tube_interior: {cfg.tube_interior!r}")
+
+
+def _select_edge_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
+    if cfg.mirror_edges == "bare":
+        return bare_glass_edge(wavelengths)
+    if cfg.mirror_edges == "blackened":
+        return blackened_glass_edge(wavelengths)
+    raise ValueError(f"Unknown mirror_edges: {cfg.mirror_edges!r}")
+
+
+def _make_color(alpha_hex: int, rgb_hex: int) -> int:
+    return ((int(alpha_hex) & 0xFF) << 24) | (int(rgb_hex) & 0xFFFFFF)
+
+
+def build_quattro200p(
+    config: Optional[Quattro200PConfig] = None,
+    wavelengths: Optional[np.ndarray] = None,
+    build_bvh: bool = False,
+) -> OpticalTrain:
+    """Assemble the Sky-Watcher Quattro 200P OTA into a composable OpticalTrain."""
+    cfg = Quattro200PConfig() if config is None else config
+    wls = DEFAULT_WAVELENGTHS if wavelengths is None else np.asarray(wavelengths, dtype=np.float32)
+
+    vac = vacuum_lossless(wls)
+    glass = borosilicate(wls)
+    metal = opaque_metal("ota_metal", wls)
+
+    mirror_surf = _select_mirror_surface(cfg, wls)
+    tube_surf = _select_tube_surface(cfg, wls)
+    edge_surf = _select_edge_surface(cfg, wls)
+    anodized_surf = (
+        ideal_absorber(wls, name="ideal_anodized")
+        if cfg.tube_interior == "ideal_absorber"
+        else black_anodized_aluminum(wls)
+    )
+    det_surf = ideal_detector(wls)
+
+    train = OpticalTrain(ambient_material=vac, wavelengths=wls)
+    z_sec = cfg.z_secondary
+    r_tube_in = 0.5 * cfg.tube_inner_diameter
+    r_tube_out = r_tube_in + cfg.tube_wall_thickness
+
+    # --- 1. Primary mirror ---
+    prim_mesh, prim_tags = paraboloid_mirror_mesh(
+        clear_radius=0.5 * cfg.primary_clear_diameter,
+        focal_length=cfg.focal_length,
+        outer_radius=0.5 * cfg.primary_outer_diameter,
+        center_thickness=cfg.primary_thickness,
+        n_rad=cfg.primary_n_rad,
+        n_phi=cfg.primary_n_phi,
+        smooth=cfg.smooth_normals,
+    )
+    prim_surfs = np.where(prim_tags == "face", mirror_surf, edge_surf)
+    prim_colors = np.where(
+        prim_tags == "face",
+        np.uint32(_make_color(0x00, 0xA8D8FF)),
+        np.uint32(_make_color(0x00, 0x4A6070)),
+    )
+    train.add_component(
+        "primary_mirror",
+        Solid(prim_mesh, glass, vac, surface=prim_surfs, color=prim_colors),
+        nominal_mask=int(REFLECT_SPECULAR),
+        category="mirror",
+    )
+
+    # --- 2. Secondary mirror (45 deg reflecting +z -> +x, with geometric offset) ---
+    sec_mesh, sec_tags = elliptical_mirror_mesh(
+        minor_axis=cfg.secondary_minor_axis,
+        thickness=cfg.secondary_thickness,
+        bevel_width=cfg.secondary_bevel_width,
+    )
+    sec_surfs = np.where(sec_tags == "face", mirror_surf, edge_surf)
+    sec_colors = np.where(
+        sec_tags == "face",
+        np.uint32(_make_color(0x00, 0xA8D8FF)),
+        np.uint32(_make_color(0x00, 0x4A6070)),
+    )
+    # R_y(+135 deg) rotates local +z normal to (+1/sqrt(2), 0, -1/sqrt(2))
+    sec_rot = rotation_y(3.0 * np.pi / 4.0)
+    sec_disp = np.array(
+        [-cfg.secondary_offset_mm, 0.0, z_sec - cfg.secondary_offset_mm],
+        dtype=np.float32,
+    )
+    train.add_component(
+        "secondary_mirror",
+        Solid(sec_mesh, glass, vac, surface=sec_surfs, color=sec_colors),
+        transform=RigidTransform(sec_rot, sec_disp),
+        nominal_mask=int(REFLECT_SPECULAR),
+        category="mirror",
+    )
+
+    # --- 3. Secondary holder & 4-vane spider ---
+    if cfg.include_spider:
+        # Back face of 45-deg sheared secondary reaches z_sec + r_holder + thickness*sqrt(2)
+        holder_z_min = z_sec + cfg.secondary_holder_radius + cfg.secondary_thickness * np.sqrt(2.0) + 1.0
+        holder_z_max = holder_z_min + cfg.secondary_holder_length
+        holder_mesh = cylinder_mesh(
+            radius=cfg.secondary_holder_radius,
+            z_min=holder_z_min,
+            z_max=holder_z_max,
+            n_phi=48,
+        )
+        # Shift holder to match secondary offset in x
+        holder_mesh.vertices[:, 0] -= cfg.secondary_offset_mm
+        train.add_component(
+            "secondary_holder",
+            Solid(holder_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x00, 0x353A42)),
+            category="spider",
+        )
+
+        vane_z_center = holder_z_max - 0.5 * cfg.spider_height - 2.0
+        vane_mesh = spider_vanes_mesh(
+            inner_radius=cfg.secondary_holder_radius - 1.0,
+            outer_radius=r_tube_in,
+            thickness=cfg.spider_thickness,
+            height=cfg.spider_height,
+            z_center=vane_z_center,
+            n_vanes=cfg.spider_n_vanes,
+            angle_offset_rad=np.deg2rad(cfg.spider_angle_offset_deg),
+        )
+        train.add_component(
+            "spider_vanes",
+            Solid(vane_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x00, 0x48505C)),
+            category="spider",
+        )
+
+    # --- 4. Primary mirror clips (3 clips at 120 deg intervals) ---
+    if cfg.include_mirror_clips:
+        r_clear = 0.5 * cfg.primary_clear_diameter
+        r_outer = 0.5 * cfg.primary_outer_diameter
+        z_edge = (r_clear * r_clear) / (4.0 * cfg.focal_length)
+        clip_rad_len = (r_outer - r_clear) + cfg.mirror_clip_overhang + 4.0
+        clip_r_mid = r_clear - cfg.mirror_clip_overhang + 0.5 * clip_rad_len
+        clip_width = 12.0
+        clip_height = 3.0
+        clip_z = z_edge + 0.5 * clip_height + 0.3
+
+        for idx in range(3):
+            ang = np.deg2rad(30.0 + idx * 120.0)
+            c_m = box_mesh(clip_rad_len, clip_width, clip_height, center=(clip_r_mid, 0.0, clip_z))
+            c, s = np.cos(ang), np.sin(ang)
+            vx, vy = c_m.vertices[:, 0].copy(), c_m.vertices[:, 1].copy()
+            c_m.vertices[:, 0] = c * vx - s * vy
+            c_m.vertices[:, 1] = s * vx + c * vy
+            train.add_component(
+                f"mirror_clip_{idx}",
+                Solid(c_m, metal, vac, surface=anodized_surf, color=_make_color(0x00, 0x2A2A2E)),
+                category="mechanical",
+            )
+
+    # --- 5. OTA Tube with focuser side port, baffles, front ring, rear seal ---
+    if cfg.include_tube:
+        tube_color = _make_color(cfg.tube_alpha_hex, 0x263242)
+        r_port = 0.5 * cfg.drawtube_outer_diameter + 3.0
+        z_port_lo = z_sec - r_port
+        z_port_hi = z_sec + r_port
+        phi_port = float(np.arcsin(min(r_port / r_tube_in, 0.95)))
+
+        # Lower tube (below focuser port)
+        train.add_component(
+            "ota_tube_lower",
+            Solid(
+                hollow_cylinder_mesh(r_tube_in, r_tube_out, cfg.tube_z_min, z_port_lo, n_phi=96),
+                metal, vac, surface=tube_surf, color=tube_color,
+            ),
+            category="tube",
+        )
+        # Middle slotted tube (around focuser port)
+        train.add_component(
+            "ota_tube_port_band",
+            Solid(
+                hollow_cylinder_arc_mesh(
+                    r_tube_in, r_tube_out, z_port_lo, z_port_hi,
+                    phi_start=phi_port, phi_end=2.0 * np.pi - phi_port, n_phi=84,
+                ),
+                metal, vac, surface=tube_surf, color=tube_color,
+            ),
+            category="tube",
+        )
+        # Upper tube (above focuser port)
+        train.add_component(
+            "ota_tube_upper",
+            Solid(
+                hollow_cylinder_mesh(r_tube_in, r_tube_out, z_port_hi, cfg.tube_z_max, n_phi=96),
+                metal, vac, surface=tube_surf, color=tube_color,
+            ),
+            category="tube",
+        )
+
+        # Front aperture ring
+        if cfg.include_front_ring:
+            r_front_in = 0.5 * cfg.front_ring_inner_diameter
+            train.add_component(
+                "front_aperture_ring",
+                Solid(
+                    hollow_cylinder_mesh(
+                        r_front_in, r_tube_out + 4.0,
+                        cfg.tube_z_max - 4.0, cfg.tube_z_max + 4.0, n_phi=96,
+                    ),
+                    metal, vac, surface=anodized_surf, color=_make_color(0x00, 0xC8D0D8),
+                ),
+                category="baffle",
+            )
+
+        # Internal knife-edge baffles along the main tube (between primary and focuser port)
+        if cfg.include_baffles and cfg.n_baffles > 0:
+            r_baf_in = 0.5 * cfg.baffle_inner_diameter
+            z_baffles = np.linspace(45.0, z_port_lo - 25.0, cfg.n_baffles)
+            for idx, zb in enumerate(z_baffles):
+                train.add_component(
+                    f"baffle_{idx}",
+                    Solid(
+                        knife_edge_baffle_mesh(r_baf_in, r_tube_in - 0.1, float(zb), n_phi=96),
+                        metal, vac, surface=tube_surf, color=_make_color(0x55, 0x1E242C),
+                    ),
+                    category="baffle",
+                )
+
+        # Rear primary-cell cap (closed light seal vs. open ring)
+        if cfg.rear_light_seal:
+            rear_mesh = cylinder_mesh(r_tube_out, cfg.tube_z_min - 3.0, cfg.tube_z_min, n_phi=96)
+            train.add_component(
+                "rear_light_seal",
+                Solid(rear_mesh, metal, vac, surface=tube_surf, color=_make_color(0x66, 0x202630)),
+                category="mechanical",
+            )
+        else:
+            rear_ring = hollow_cylinder_mesh(
+                0.5 * cfg.primary_outer_diameter + 3.0, r_tube_out,
+                cfg.tube_z_min - 3.0, cfg.tube_z_min, n_phi=96,
+            )
+            train.add_component(
+                "rear_cell_ring",
+                Solid(rear_ring, metal, vac, surface=tube_surf, color=_make_color(0x44, 0x28303A)),
+                category="mechanical",
+            )
+
+    # --- 6. 2" Focuser housing & movable drawtube (axis along +x at z = z_sec) ---
+    if cfg.include_focuser:
+        # Rotate local +z cylinder to align with +x: R_y(+90 deg) maps +z -> +x
+        rot_z_to_x = rotation_y(0.5 * np.pi)
+        foc_origin = np.array([0.0, 0.0, z_sec], dtype=np.float32)
+
+        r_dt_in = 0.5 * cfg.drawtube_inner_diameter
+        r_dt_out = 0.5 * cfg.drawtube_outer_diameter
+
+        # Outer focuser base housing sealing the port on the OTA wall
+        housing_x_min = r_tube_in - 1.0
+        housing_x_max = cfg.drawtube_base_shoulder_x - 2.0
+        housing_mesh = hollow_cylinder_mesh(
+            r_dt_out + 0.5, r_dt_out + 14.0, housing_x_min, housing_x_max, n_phi=64
+        )
+        train.add_component(
+            "focuser_housing",
+            Solid(housing_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x33, 0x3A4452)),
+            transform=RigidTransform(rot_z_to_x, foc_origin),
+            category="focuser",
+        )
+
+        # Movable 2" drawtube (protrudes inward when focuser_travel_mm is small)
+        dt_mesh = hollow_cylinder_mesh(
+            r_dt_in, r_dt_out, cfg.drawtube_x_min, cfg.drawtube_x_max, n_phi=64
+        )
+        train.add_component(
+            "focuser_drawtube",
+            Solid(dt_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x22, 0x526070)),
+            transform=RigidTransform(rot_z_to_x, foc_origin),
+            category="focuser",
+        )
+
+    # --- 7. Focal-plane detector (perpendicular to +x, local x->-z, local y->y) ---
+    # Local rect_plane_mesh has width along local x, height along local y, normal +z.
+    # Under R_y(-90 deg): local +z -> -x (facing incoming light from secondary),
+    # local +x -> +z (so detector u = z - z_sec!), local +y -> +y (v = y!).
+    det_rot = rotation_y(-0.5 * np.pi)
+    det_disp = np.array([cfg.detector_x, 0.0, z_sec], dtype=np.float32)
+    det_mesh = rect_plane_mesh(cfg.detector_width_u, cfg.detector_height_v, z=0.0, normal_sign=1)
+    train.add_component(
+        "focal_plane",
+        Solid(det_mesh, vac, vac, surface=det_surf, color=_make_color(0x00, 0xFF6B35)),
+        transform=RigidTransform(det_rot, det_disp),
+        nominal_mask=int(SURFACE_DETECT),
+        is_detector=True,
+        category="detector",
+    )
+
+    if build_bvh:
+        train.build(update_bvh_cache=False)
+
+    return train

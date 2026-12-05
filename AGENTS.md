@@ -6,7 +6,9 @@ This file bootstraps agent sessions working in the `telescope_sim` repository.
 
 - Root git repo: `.` (`telescope_sim`)
 - `IDEAS.md`: project board and phased roadmap for the telescope analyzer and supporting Chroma enhancements.
-- `telescope_sim/` *(planned)*: telescope optical/mechanical models, instrument assemblies (OTA, coma corrector, filter wheel, camera), source generators, and focal-plane / stray-light analysis tools.
+- `telescope_sim/`: telescope optical/mechanical models (`optics/`, `geometry/`, `instruments/`, `sources/`, `analysis/`), Sky-Watcher Quattro 200P OTA, GPU illumination drivers, focal-plane imaging/diagnostics, wave-optics diffraction PSF, and geometry visualizers.
+- `scripts/`: runnable CLI tools (`scripts/view_quattro.py` for Chroma's interactive GPU 3D viewer, `scripts/demo_quattro_showcase.py` for the full Phase 1–3 visual showcase).
+- `tests/`: unit & physics verification tests for `telescope_sim/` (`tests/test_phase1_phase2.py`, `tests/test_phase3.py`).
 - `chroma/`: git submodule containing **Chroma 0.6** (GPU-accelerated optical photon Monte Carlo), installed in editable mode into `chroma_venv/`. Modifying `chroma/` is expected and encouraged as needed; commit changes inside `chroma/` before updating the submodule pointer in the root repo. Legacy container recipes live in `chroma/containers/`.
 - `chroma_venv/`: local Python 3.14 virtual environment (untracked; do not commit).
 - `test_optical_transport.py`: fast end-to-end optical transport verification script (Fresnel transmission/reflection through a glass slab, transit times, and detector channel hits).
@@ -44,6 +46,18 @@ This file bootstraps agent sessions working in the `telescope_sim` repository.
 
 Run from the repository root:
 
+- **Telescope Sim unit & physics verification suite** (~15s; Sellmeier glass catalog, parametric smooth-normal meshes, Quattro 200P sub-micron focus, analytical Newtonian coma, central obstruction, drawtube vignetting, imaging/FITS/PNG, through-focus, diffraction PSF, and cutaway/web export):
+  ```bash
+  ./chroma_venv/bin/python -m unittest discover -s tests
+  ```
+- **Interactive Chroma GPU 3D viewer for Quattro 200P**:
+  ```bash
+  ./chroma_venv/bin/python scripts/view_quattro.py
+  ```
+- **Full Phase 1–3 Quattro 200P showcase** (~25s; outputs under `outputs/quattro200p_showcase/`):
+  ```bash
+  ./chroma_venv/bin/python scripts/demo_quattro_showcase.py
+  ```
 - **End-to-end optical transport smoke test** (~2s):
   ```bash
   ./chroma_venv/bin/python test_optical_transport.py
