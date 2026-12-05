@@ -16,3 +16,4 @@ outputs/
 *.fits
 *.fit
 *.png
+!docs/images/*.png
