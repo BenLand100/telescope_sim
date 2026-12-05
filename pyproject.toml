@@ -7,6 +7,17 @@ name = "telescope_sim"
 version = "0.1.0"
 description = "GPU-accelerated optical telescope analyzer powered by Chroma 0.7"
 requires-python = ">=3.10"
+dependencies = [
+    "numpy>=2.0",
+    "scipy",
+    "matplotlib",
+    "astropy",
+    "pillow",
+]
+
+[project.optional-dependencies]
+viewer = ["pygame"]
+dev = ["uncertainties", "pyzmq"]
 
 [tool.setuptools.packages.find]
 include = ["telescope_sim*"]

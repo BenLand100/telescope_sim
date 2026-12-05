@@ -103,10 +103,10 @@ def gen_01_vignetting_and_geometric(out_dir: Path, cfg_full: Quattro200PConfig, 
     train_bare = build_quattro200p(cfg_bare, build_bvh=True)
 
     vig_bare = flat_field_vignetting(
-        train_bare, cfg_bare, nphotons=5_000_000, max_half_angle_deg=1.35, grid_shape=(36, 54), seed=101
+        train_bare, cfg_bare, nphotons=30_000_000, max_half_angle_deg=1.35, grid_shape=(32, 48), seed=101
     )
     vig_full = flat_field_vignetting(
-        train_full, cfg_full, nphotons=6_000_000, max_half_angle_deg=1.35, grid_shape=(36, 54), seed=102
+        train_full, cfg_full, nphotons=40_000_000, max_half_angle_deg=1.35, grid_shape=(32, 48), seed=102
     )
 
     # Through-focus sweep on bare f/4 parabolic primary (ideal absorber for crisp geometric focus)

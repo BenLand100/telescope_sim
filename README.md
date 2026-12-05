@@ -40,7 +40,7 @@ Fast f/4 Newtonians have a steep light cone, so every aperture along the optical
 
 ![Vignetting and Geometric Optics](docs/images/01_vignetting_geometric_optics.png)
 
-- **Flat-field illumination (6M GPU photons)**: The bare Quattro 200P OTA illuminates the APS-C corner (`r = 14.15 mm`) to **87.4%** of center; adding the 4-element coma corrector and ZWO 7×2" EFW trims corner illumination to **73.7%** — right in line with real-world APS-C flats on an 8" f/4 imaging Newtonian.
+- **Flat-field illumination (40M GPU photons)**: The bare Quattro 200P OTA illuminates the APS-C corner (`r = 14.15 mm`) to **87.3%** of center; adding the 4-element coma corrector and ZWO 7×2" EFW trims corner illumination to **74.4%** — right in line with real-world APS-C flats on an 8" f/4 imaging Newtonian.
 - **Sub-micron geometric focus**: Smooth vertex normals on the parabolic primary achieve an on-axis best-focus RMS spot radius of **0.09 µm** at exact nominal focus (`Δx = 0.000 mm`, `f = 800.0 mm`), and `with_imaging_train(..., auto_focus=True)` automatically compensates the `~1.26 mm` paraxial glass focus shift from the 2.0 mm Antlia filter and 2.0 mm ASI2600MM AR window.
 
 ---
@@ -159,15 +159,43 @@ telescope_sim/
 
 ## Requirements
 
-- **GPU**: NVIDIA CUDA-capable GPU with CUDA toolkit installed (developed and tested on RTX 3090 / `sm_86`, CUDA 13.4).
-- **Python**: Local virtual environment at `./chroma_venv/` (Python 3.14, NumPy 2.5+, SciPy, Matplotlib, Astropy, Pillow, PyCUDA 2026+, with `chroma` and `telescope_sim` installed in editable mode).
+- **GPU**: NVIDIA CUDA-capable GPU with the CUDA toolkit installed (`nvcc` and `libcurand`; developed and tested on RTX 3090 / `sm_86`, CUDA 13.4).
+- **Python**: Python 3.10+ (tested on Python 3.14 with NumPy 2.5+, SciPy, Matplotlib, Astropy, Pillow, PyCUDA 2026+, and Pygame for the interactive GPU viewer).
   - Geant4 and CERN ROOT are optional in Chroma and are not required for `telescope_sim`.
 
 ---
 
 ## Quick Start
 
-Run commands from the repository root using `./chroma_venv/bin/python`.
+### 0. Clone, Create `chroma_venv`, and Install
+
+Clone the repository **with the `chroma/` submodule**, create the local virtual environment, and install both `chroma/` and `telescope_sim` in editable mode:
+
+```bash
+# 1. Clone with the Chroma 0.7 submodule
+git clone --recursive <repo-url>
+cd telescope_sim
+# (If already cloned without --recursive: git submodule update --init --recursive)
+
+# 2. Create and activate the virtual environment
+python3 -m venv chroma_venv
+source chroma_venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+
+# 3. Ensure CUDA (nvcc) is on PATH so PyCUDA can build against your toolkit
+#    (adjust /opt/cuda to /usr/local/cuda if needed)
+export PATH="/opt/cuda/bin:$PATH"
+export LD_LIBRARY_PATH="/opt/cuda/lib64:${LD_LIBRARY_PATH:-}"
+
+# 4. Install Chroma 0.7 (from the submodule) and telescope_sim (+ viewer extras)
+python -m pip install -e "./chroma[camera,analysis]"
+python -m pip install -e ".[viewer]"
+
+# 5. Verify GPU optical transport (~2s)
+./chroma_venv/bin/python test_optical_transport.py
+```
+
+All commands below assume you are in the repository root using `./chroma_venv/bin/python` (or with `chroma_venv` activated).
 
 ### 1. Reproduce the README Showcase Figures
 ```bash
