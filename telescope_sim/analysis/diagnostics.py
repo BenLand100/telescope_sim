@@ -108,11 +108,20 @@ def spot_diagram_sweep(
     cfg: Quattro200PConfig,
     field_angles_deg: Sequence[Tuple[float, float]],
     nphotons_per_star: int = 50_000,
-    wavelength: float = 550.0,
+    wavelength: Union[float, Tuple[float, float]] = 550.0,
     seed: int = 42,
+    direct_only: bool = False,
 ) -> Tuple[List[SpotMetrics], List[FocalPlaneHits]]:
-    """Trace a sequence of field positions in one Simulation context."""
+    """Trace a sequence of field positions in one Simulation context.
+
+    When ``direct_only=True``, uses GPU path attribution to filter out
+    multi-bounce ghosts and mechanical/bevel stray light before computing
+    spot metrics.
+    """
+    from telescope_sim.analysis.attribution import classify_hits
+
     train.build(update_bvh_cache=False)
+    masks = train.solid_nominal_masks() if direct_only else None
     metrics_list: List[SpotMetrics] = []
     hits_list: List[FocalPlaneHits] = []
 
@@ -126,7 +135,16 @@ def spot_diagram_sweep(
                 wavelength=wavelength,
                 seed=seed + idx * 1000,
             )
-            hits = capture_focal_plane(sim, p, cfg)
+            hits = capture_focal_plane(
+                sim,
+                p,
+                cfg,
+                record_attribution=direct_only,
+                solid_nominal_masks=masks,
+            )
+            if direct_only:
+                rep = classify_hits(hits, train)
+                hits = hits.subset(rep.direct_mask)
             metrics_list.append(analyze_spot(hits, tx, ty))
             hits_list.append(hits)
 

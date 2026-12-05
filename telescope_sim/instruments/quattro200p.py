@@ -30,6 +30,10 @@ from telescope_sim.geometry.meshes import (
 )
 from telescope_sim.geometry.train import OpticalTrain
 from telescope_sim.geometry.transforms import RigidTransform, rotation_y
+from telescope_sim.instruments.coma_corrector import (
+    ComaCorrectorConfig,
+    add_coma_corrector_to_train,
+)
 from telescope_sim.optics.materials import (
     DEFAULT_WAVELENGTHS,
     borosilicate,
@@ -103,8 +107,11 @@ class Quattro200PConfig:
     drawtube_base_shoulder_x: float = 170.0
     focuser_travel_mm: float = 15.0  # +x outward travel from racked-in position
 
+    # --- Optional 2" 4-element coma corrector ---
+    coma_corrector: Optional[ComaCorrectorConfig] = None
+
     # --- Focal plane detector ---
-    focal_plane_offset_mm: float = 0.0  # defocus along +x relative to focal_plane_x
+    focal_plane_offset_mm: float = 0.0  # defocus along +x relative to nominal focus
     detector_width_u: float = 23.5      # along z (APS-C width)
     detector_height_v: float = 15.7     # along y (APS-C height)
 
@@ -121,16 +128,52 @@ class Quattro200PConfig:
         return self.focal_length - self.focal_plane_x
 
     @property
-    def detector_x(self) -> float:
-        return self.focal_plane_x + self.focal_plane_offset_mm
-
-    @property
     def drawtube_x_max(self) -> float:
         return self.drawtube_base_shoulder_x + self.focuser_travel_mm
 
     @property
     def drawtube_x_min(self) -> float:
         return self.drawtube_x_max - self.drawtube_length
+
+    @property
+    def corrector_shoulder_x(self) -> Optional[float]:
+        if self.coma_corrector is None:
+            return None
+        return self.drawtube_x_max - self.coma_corrector.insertion_offset_mm
+
+    @property
+    def corrector_front_x(self) -> Optional[float]:
+        if self.coma_corrector is None:
+            return None
+        return self.corrector_shoulder_x - self.coma_corrector.shoulder_z_mm
+
+    @property
+    def detector_x(self) -> float:
+        if self.coma_corrector is not None:
+            return (
+                self.corrector_shoulder_x
+                + self.coma_corrector.backfocus_mm
+                + self.focal_plane_offset_mm
+            )
+        return self.focal_plane_x + self.focal_plane_offset_mm
+
+    @classmethod
+    def with_coma_corrector(
+        cls,
+        corrector: Optional[ComaCorrectorConfig] = None,
+        **kwargs,
+    ) -> "Quattro200PConfig":
+        """Build a ``Quattro200PConfig`` with the 4-element coma corrector at nominal focus."""
+        cc = ComaCorrectorConfig() if corrector is None else corrector
+        focal_length = kwargs.get("focal_length", 800.0)
+        focal_plane_x = kwargs.get("focal_plane_x", 225.0)
+        base_shoulder = kwargs.get("drawtube_base_shoulder_x", 170.0)
+        if "focuser_travel_mm" not in kwargs:
+            z_sec = focal_length - focal_plane_x
+            x_l1 = cc.nominal_primary_to_l1_mm - z_sec
+            x_shoulder = x_l1 + cc.shoulder_z_mm
+            kwargs["focuser_travel_mm"] = (x_shoulder + cc.insertion_offset_mm) - base_shoulder
+        return cls(coma_corrector=cc, **kwargs)
 
     @property
     def entrance_pupil_z(self) -> float:
@@ -425,6 +468,17 @@ def build_quattro200p(
             Solid(dt_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x22, 0x526070)),
             transform=RigidTransform(rot_z_to_x, foc_origin),
             category="focuser",
+        )
+
+    # --- 6b. Optional 2" 4-element coma corrector ---
+    if cfg.coma_corrector is not None:
+        rot_z_to_x = rotation_y(0.5 * np.pi)
+        cc_origin = np.array([cfg.corrector_front_x, 0.0, z_sec], dtype=np.float32)
+        add_coma_corrector_to_train(
+            train,
+            config=cfg.coma_corrector,
+            mount_transform=RigidTransform(rot_z_to_x, cc_origin),
+            ambient_material=vac,
         )
 
     # --- 7. Focal-plane detector (perpendicular to +x, local x->-z, local y->y) ---

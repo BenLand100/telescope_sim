@@ -1,5 +1,18 @@
 """Focal-plane imaging, optical diagnostics, diffraction PSF, and 3D visualization."""
 
+from telescope_sim.analysis.attribution import (
+    CLASS_DIRECT,
+    CLASS_MECHANICAL_STRAY,
+    CLASS_OPTICAL_GHOST,
+    AttributionReport,
+    ComponentContribution,
+    classify_hits,
+    decompose_focal_plane,
+    infer_expected_direct_bounces,
+    plot_attribution_decomposition,
+    plot_stray_light_origins_3d,
+    replay_focal_plane_roi,
+)
 from telescope_sim.analysis.diagnostics import (
     SpotMetrics,
     ThroughFocusResult,
@@ -35,6 +48,17 @@ from telescope_sim.analysis.visualize import (
 )
 
 __all__ = [
+    "CLASS_DIRECT",
+    "CLASS_OPTICAL_GHOST",
+    "CLASS_MECHANICAL_STRAY",
+    "ComponentContribution",
+    "AttributionReport",
+    "infer_expected_direct_bounces",
+    "classify_hits",
+    "decompose_focal_plane",
+    "replay_focal_plane_roi",
+    "plot_attribution_decomposition",
+    "plot_stray_light_origins_3d",
     "FocalPlaneImage",
     "bin_hits_to_image",
     "stretch_image",

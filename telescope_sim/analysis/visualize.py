@@ -87,7 +87,7 @@ def trace_fan_rays(
                 keep_photons_end=True,
                 keep_flat_hits=False,
                 run_daq=False,
-                max_steps=16,
+                max_steps=24,
             )
         )
 

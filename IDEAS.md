@@ -67,29 +67,25 @@ Implemented in `telescope_sim/instruments/quattro200p.py` (`Quattro200PConfig`, 
 
 ---
 
-## Phase 4 — Direct vs. Indirect Light Attribution & Physical Origin Mapping
+## Phase 4 — Direct vs. Indirect Light Attribution & Physical Origin Mapping *(Completed)*
 
-### [ ] Focal-Plane Component Decomposition & 3D Stray-Light Visualizer
-- **Plan**:
-  - [ ] Classify every detected focal-plane photon into:
-    - **Direct (nominal)**: Primary → Secondary → (Corrector) → (Filter) → (Window) → Focal plane / Sensor.
-    - **Optical ghosts**: Multi-bounce specular reflections between corrector lenses, filter, AR window, and sensor.
-    - **Mechanical stray light**: Reflections/scattering from OTA wall, knife-edge baffles, focuser drawtube interior/lip, spider vanes, secondary holder/bevel, primary clips/edge, or rear light leaks.
-  - [ ] Generate side-by-side focal-plane images for total, direct-only, indirect-only, and per-component contributions, plus indirect-to-direct contrast maps.
-  - [ ] Map **physical origins** of indirect light: 3D surface heatmaps / scatter plots on the OTA & optical train showing where indirect photons scattered/reflected, plus deterministic 3D ray-track replay for selected focal-plane regions.
+### [x] Focal-Plane Component Decomposition & 3D Stray-Light Visualizer
+- **Implemented** (`telescope_sim/analysis/attribution.py`, `telescope_sim/sources/illumination.py`, `telescope_sim/analysis/diagnostics.py`, verified in `tests/test_phase4_phase5.py` and `scripts/demo_phase4_phase5.py`):
+  - [x] `classify_hits` & `AttributionReport`: classifies every detected focal-plane photon into **Direct (nominal)**, **Optical ghosts** (specular reflections on lenses/filters/windows/detector or extra mirror bounces), and **Mechanical stray light** (OTA wall, baffles, focuser drawtube/housing, spider, secondary holder, clips, corrector spacers/barrel, mirror diffuse scatter, or direct sky bypass), with automatic expected nominal bounce inference (`infer_expected_direct_bounces`) and per-component / per-category flux budgets.
+  - [x] `decompose_focal_plane` & `plot_attribution_decomposition`: generates total, direct-only, indirect-only, optical-ghost, mechanical-stray, per-component focal-plane images, `log10(Indirect / Direct)` contrast maps, and an indirect-light budget bar chart.
+  - [x] `plot_stray_light_origins_3d` & `replay_focal_plane_roi`: maps 3D physical scatter/reflection origins (`stray_pos`) onto the XZ OTA cutaway, 3D origin cloud, and axial $z$-distribution histogram, with deterministic Philox-4x32-10 3D ray-track replay for any focal-plane ROI, light class, or component.
+  - [x] Added `direct_only=True` filtering to `spot_diagram_sweep` and `FocalPlaneHits.subset()` / `photon_indices` / `photon_id_offset` support in `capture_focal_plane`.
 
 ---
 
-## Phase 5 — Sky-Watcher Quattro 4-Element Coma Corrector
+## Phase 5 — Sky-Watcher Quattro 4-Element Coma Corrector *(Completed)*
 
-### [ ] Adjustable 2" Aplanatic f/4 Coma Corrector
-- **Target reference specs** (modeled after the Sky-Watcher Quattro / GPU 4-element 1.0× design):
-  - 4-element aplanatic GPU-style spherical design (FPL-51 ED + Schott glass elements), ~1.0× magnification, **55 mm** nominal backfocus from M48 camera-side shoulder, housed in a 2" barrel.
-  - Optimize an open 4-element GPU-style spherical prescription specifically for our 200 mm f/4 (800 mm FL) paraboloid (e.g., via SciPy damped least-squares ray optimization) to achieve realistic diffraction-limited correction across the 28.3 mm APS-C image circle.
-- **Plan**:
-  - [ ] Implement the 4-element lens stack with fine tessellation (~0.5–1 mm triangle edges on tight-radius surfaces) + smooth vertex normals so chord sagitta error stays negligible across all 8 air–glass interfaces, with AR-coated surfaces, blackened lens edges, internal spacers, and 2" barrel housing.
-  - [ ] Make corrector insertion depth inside the 2" focuser drawtube and corrector-to-sensor backfocus spacing independently adjustable per simulation.
-  - [ ] Verify coma/astigmatism reduction across the APS-C field vs. bare Newtonian, plus backfocus-spacing sensitivity and ghosting behavior.
+### [x] Adjustable 2" Aplanatic f/4 Coma Corrector
+- **Implemented** (`telescope_sim/instruments/coma_corrector.py`, integrated in `telescope_sim/instruments/quattro200p.py`, verified in `tests/test_phase4_phase5.py` and `scripts/demo_phase4_phase5.py`):
+  - [x] Optimized 4-element GPU-style spherical prescription (`QUATTRO_GPU_ELEMENTS`: `N-BK7` / Ohara `S-FPL51` ED / `N-SF2` / `N-SK16`, 44 mm clear aperture, ~1.00× magnification, **55.0 mm** nominal M48-shoulder backfocus, 95.39 mm barrel) achieving 1.17 µm on-axis RMS and 5.91 µm RMS at 0.95° APS-C corner (~6–7× coma reduction vs. bare f/4 Newtonian) with polychromatic correction across 450–656 nm.
+  - [x] Fine tessellation (`n_rad=36, n_phi=144`, ~0.6–0.96 mm edges) + smooth vertex normals across all 8 air–glass interfaces, configurable AR coatings (`broadband`, `ideal`, `uncoated`), blackened/bare lens edges, internal blackened spacer rings, 2" barrel housing, front retaining lip, and M48 flange.
+  - [x] Independently adjustable `insertion_offset_mm` (inside the 2" focuser drawtube) and `backfocus_offset_mm` (M48 shoulder to focal plane), plus `Quattro200PConfig.with_coma_corrector(...)` convenience constructor.
+  - [x] Verified coma/astigmatism reduction, ~1.0× scale, ±2 mm backfocus sensitivity, and inter-lens optical ghost attribution + 3D multi-bounce track replay.
 
 ---
 

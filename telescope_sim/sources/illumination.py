@@ -26,10 +26,31 @@ class FocalPlaneHits:
     n_emitted: int
     n_detected: int
     attribution: Optional[object] = None
+    photon_indices: Optional[np.ndarray] = None
+    photon_id_offset: int = 0
 
     @property
     def transmission(self) -> float:
         return self.n_detected / self.n_emitted if self.n_emitted > 0 else 0.0
+
+    def subset(self, mask: np.ndarray) -> "FocalPlaneHits":
+        """Return a new ``FocalPlaneHits`` filtered by boolean/index ``mask``."""
+        m = np.asarray(mask)
+        sub_u = self.u_mm[m]
+        return FocalPlaneHits(
+            u_mm=sub_u,
+            v_mm=self.v_mm[m],
+            wavelengths_nm=self.wavelengths_nm[m],
+            weights=self.weights[m],
+            times_ns=self.times_ns[m],
+            dirs=self.dirs[m],
+            flags=self.flags[m],
+            n_emitted=self.n_emitted,
+            n_detected=len(sub_u),
+            attribution=None if self.attribution is None else self.attribution[m],
+            photon_indices=None if self.photon_indices is None else self.photon_indices[m],
+            photon_id_offset=self.photon_id_offset,
+        )
 
 
 def field_angles_to_directions(field_angles_deg: Sequence[Tuple[float, float]]) -> np.ndarray:
@@ -244,6 +265,7 @@ def capture_focal_plane(
     )
     end = ev.photons_end
     det_mask = (end.flags & SURFACE_DETECT) != 0
+    det_indices = np.nonzero(det_mask)[0].astype(np.int32)
     pos = end.pos[det_mask]
     u_mm = (pos[:, 2] - cfg.z_secondary).astype(np.float64)
     v_mm = pos[:, 1].astype(np.float64)
@@ -254,8 +276,9 @@ def capture_focal_plane(
     )
 
     attr = None
-    if getattr(ev, "attribution", None) is not None:
-        attr = ev.attribution
+    raw_attr = getattr(ev, "photons_attribution", None)
+    if raw_attr is not None:
+        attr = raw_attr[det_mask]
 
     return FocalPlaneHits(
         u_mm=u_mm,
@@ -266,6 +289,8 @@ def capture_focal_plane(
         dirs=end.dir[det_mask].astype(np.float32),
         flags=end.flags[det_mask].astype(np.uint32),
         n_emitted=n_emitted,
-        n_detected=int(np.sum(det_mask)),
+        n_detected=int(len(det_indices)),
         attribution=attr,
+        photon_indices=det_indices,
+        photon_id_offset=int(getattr(ev, "photon_id_offset", 0)),
     )
