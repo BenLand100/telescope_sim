@@ -620,7 +620,7 @@ def build_quattro200p(
         )
         train.add_component(
             "focuser_housing",
-            Solid(housing_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x33, 0x3A4452)),
+            Solid(housing_mesh, metal, vac, surface=anodized_surf, color=_make_color(0xCC, 0x3A4452)),
             transform=RigidTransform(rot_z_to_x, foc_origin),
             category="focuser",
         )
@@ -631,7 +631,7 @@ def build_quattro200p(
         )
         train.add_component(
             "focuser_drawtube",
-            Solid(dt_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x22, 0x526070)),
+            Solid(dt_mesh, metal, vac, surface=anodized_surf, color=_make_color(0xCC, 0x526070)),
             transform=RigidTransform(rot_z_to_x, foc_origin),
             category="focuser",
         )

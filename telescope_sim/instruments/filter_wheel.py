@@ -367,7 +367,7 @@ def add_efw_to_train(
                 metal,
                 vac,
                 surface=spacer_surf,
-                color=_make_color(0x22, 0x1E293B),
+                color=_make_color(0xCC, 0x1E293B),
             ),
             transform=base_tf,
             category="focuser",
