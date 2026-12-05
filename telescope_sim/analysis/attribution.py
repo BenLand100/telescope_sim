@@ -198,7 +198,7 @@ def classify_hits(
             is_spec_ghost = ghost_cand & ((s_flg & np.uint32(REFLECT_SPECULAR)) != 0)
             labels[is_spec_ghost] = CLASS_OPTICAL_GHOST
 
-        # Check stray_count == 0 anomalies (unbaffled direct sky leaks or extra mirror bounces)
+        # Check stray_count == 0 anomalies (unbaffled direct sky leaks or extra bounces)
         if exp_bounces is not None:
             nom_zero = ~is_ind
             bypass = nom_zero & (attr.bounce_count < np.uint32(exp_bounces))
@@ -560,11 +560,16 @@ def plot_stray_light_origins_3d(
     uniq_cats = sorted(set(cat_of_point.tolist()))
     cat_palette = {
         "tube": "#ef4444",
+        "hood": "#f43f5e",
         "baffle": "#f59e0b",
         "focuser": "#a855f7",
+        "efw": "#8b5cf6",
+        "camera": "#dc2626",
         "spider": "#22c55e",
         "mirror": "#38bdf8",
         "lens": "#06b6d4",
+        "filter": "#c084fc",
+        "window": "#67e8f9",
         "mechanical": "#f97316",
         "detector": "#ec4899",
     }
@@ -604,7 +609,10 @@ def plot_stray_light_origins_3d(
     # Panel 2: 3D wireframe of OTA tube + stray origin cloud
     r_tube = 0.5 * cfg.tube_inner_diameter
     phi = np.linspace(0.0, 2.0 * np.pi, 40)
-    for z_ring in (cfg.tube_z_min, 0.0, cfg.z_secondary, cfg.tube_z_max):
+    z_rings = [cfg.tube_z_min, 0.0, cfg.z_secondary, cfg.tube_z_max]
+    if cfg.include_tube and cfg.include_lens_hood:
+        z_rings.append(cfg.lens_hood_z_max)
+    for z_ring in z_rings:
         ax_3d.plot(
             np.full_like(phi, z_ring),
             r_tube * np.cos(phi),
@@ -627,7 +635,7 @@ def plot_stray_light_origins_3d(
         cat_list = sorted(set(all_cats.tolist()))
         z_arrays = [pos[all_cats == c, 2] for c in cat_list]
         cols = [cat_palette.get(c, "#94a3b8") for c in cat_list]
-        bins = np.linspace(cfg.tube_z_min - 10.0, cfg.tube_z_max + 10.0, 45)
+        bins = np.linspace(cfg.tube_z_min - 10.0, cfg.lens_hood_z_max + 10.0, 50)
         ax_hist.hist(z_arrays, bins=bins, stacked=True, color=cols, label=cat_list, alpha=0.85)
         ax_hist.axvline(0.0, color="#38bdf8", ls="--", lw=1.0, label="Primary (z=0)")
         ax_hist.axvline(
