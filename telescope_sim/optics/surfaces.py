@@ -221,3 +221,103 @@ def silicon_sensor(
     surf.set("reflect_diffuse", diffuse_reflectivity, wavelengths=wls)
     surf.set("absorb", absorb.astype(np.float32), wavelengths=wls)
     return surf
+
+
+def bandpass_transmission_curve(
+    wavelengths_nm: np.ndarray,
+    low_nm: Optional[float] = None,
+    high_nm: Optional[float] = None,
+    center_nm: Optional[float] = None,
+    fwhm_nm: Optional[float] = None,
+    peak_transmission: float = 0.97,
+    od_blocking: float = 4.5,
+    edge_width_nm: float = 1.8,
+    supergaussian_order: int = 4,
+    aoi_deg: float = 0.0,
+    n_eff: float = 2.05,
+) -> np.ndarray:
+    """Evaluate a dielectric interference filter transmission curve at ``aoi_deg``.
+
+    Specify either ``(low_nm, high_nm)`` for a broadband flat-top bandpass filter
+    or ``(center_nm, fwhm_nm)`` for a narrowband multi-cavity interference filter.
+    Models angle-of-incidence blue-shift via
+    ``lambda_eff(theta) = lambda_0 * sqrt(1 - sin^2(theta) / n_eff^2)``.
+    """
+    w = np.asarray(wavelengths_nm, dtype=np.float64)
+    sin_t = np.sin(np.deg2rad(float(aoi_deg)))
+    shift_factor = np.sqrt(max(1e-4, 1.0 - (sin_t / float(n_eff)) ** 2))
+    # Blue-shift: a photon of wavelength w behaves like w / shift_factor at 0 deg
+    w_eval = w / shift_factor
+
+    if center_nm is not None and fwhm_nm is not None:
+        order = max(1, int(supergaussian_order))
+        half_w = 0.5 * float(fwhm_nm)
+        sigma = half_w / (np.log(2.0) ** (1.0 / (2.0 * order)))
+        u = np.abs(w_eval - float(center_nm)) / sigma
+        shape = np.exp(-np.minimum(u ** (2 * order), 700.0))
+    elif low_nm is not None and high_nm is not None:
+        ew = max(0.1, float(edge_width_nm))
+        s_lo = 1.0 / (1.0 + np.exp(np.clip(-(w_eval - float(low_nm)) / ew, -60.0, 60.0)))
+        s_hi = 1.0 / (1.0 + np.exp(np.clip((w_eval - float(high_nm)) / ew, -60.0, 60.0)))
+        shape = s_lo * s_hi
+    else:
+        raise ValueError("Specify either (low_nm, high_nm) or (center_nm, fwhm_nm)")
+
+    t_floor = 10.0 ** (-float(od_blocking))
+    t = t_floor + (float(peak_transmission) - t_floor) * shape
+    return np.clip(t, 0.0, 1.0)
+
+
+def interference_filter_surface(
+    name: str,
+    wavelengths: Optional[np.ndarray] = None,
+    low_nm: Optional[float] = None,
+    high_nm: Optional[float] = None,
+    center_nm: Optional[float] = None,
+    fwhm_nm: Optional[float] = None,
+    peak_transmission: float = 0.97,
+    od_blocking: float = 4.5,
+    edge_width_nm: float = 1.8,
+    supergaussian_order: int = 4,
+    n_eff: float = 2.05,
+    coating_absorption: float = 0.015,
+    angles_deg: Optional[np.ndarray] = None,
+) -> Surface:
+    """Dielectric interference filter surface (``SURFACE_DICHROIC``, ``transmissive=1``).
+
+    Transmits in-band with pure Snell refraction and reflects out-of-band light
+    (``R = 1 - T - A``) across tabulated AOI angles so filter halos, ghosts, and
+    f/4 cone blue-shift are physically modeled.
+    """
+    wls = _resolve_wls(wavelengths)
+    if angles_deg is None:
+        angles_deg = np.array([0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 20.0, 35.0, 50.0], dtype=np.float64)
+    else:
+        angles_deg = np.asarray(angles_deg, dtype=np.float64)
+    angles_rad = np.deg2rad(angles_deg).astype(np.float32)
+
+    reflect_tables = []
+    transmit_tables = []
+    loss_frac = float(np.clip(coating_absorption, 0.0, 0.5))
+    for deg in angles_deg:
+        t = bandpass_transmission_curve(
+            wls,
+            low_nm=low_nm,
+            high_nm=high_nm,
+            center_nm=center_nm,
+            fwhm_nm=fwhm_nm,
+            peak_transmission=peak_transmission,
+            od_blocking=od_blocking,
+            edge_width_nm=edge_width_nm,
+            supergaussian_order=supergaussian_order,
+            aoi_deg=float(deg),
+            n_eff=n_eff,
+        )
+        r = np.clip((1.0 - t) * (1.0 - loss_frac), 0.0, 1.0 - t)
+        reflect_tables.append(np.column_stack([wls, r]).astype(np.float32))
+        transmit_tables.append(np.column_stack([wls, t]).astype(np.float32))
+
+    surf = Surface(name, model=3)
+    surf.transmissive = 1
+    surf.dichroic_props = DichroicProps(angles_rad, reflect_tables, transmit_tables)
+    return surf

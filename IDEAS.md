@@ -89,31 +89,27 @@ Implemented in `telescope_sim/instruments/quattro200p.py` (`Quattro200PConfig`, 
 
 ---
 
-## Phase 6 — Mono ZWO APS-C Camera Body & Active Sensor
+## Phase 6 — Mono ZWO APS-C Camera Body & Active Sensor *(Completed)*
 
-### [ ] ZWO ASI2600MM Pro-Style Camera Model
-- **Target reference specs**:
-  - **Sensor**: Sony IMX571 mono APS-C active surface — **23.5 × 15.7 mm** (28.3 mm diagonal), **6248 × 4176** pixels (**3.76 µm** pitch), wavelength-dependent QE (~91% peak), and realistic silicon reflectivity (for sensor-to-window/filter ghosting).
-  - **Protective window**: D60 × 2 mm AR-coated clear window.
-  - **Camera body**: 17.5 mm flange focal distance, M54/M48/M42 adapter geometry, anodized internal sensor chamber.
-- **Plan**:
-  - [ ] Model the camera body, AR window, and active sensor plane as a Chroma `Detector` surface.
-  - [ ] Bin detected sensor hits directly into the 6248 × 4176 pixel array, preserving full direct/indirect attribution per pixel.
-  - [ ] Support fast-iteration photon budgets alongside full-resolution renders: configurable pixel binning (e.g., 256×170 or 512×342) for flat fields and stray-light maps, full-resolution (3.76 µm) cropped ROIs around stars for PSF/spot analysis, and `use_weights=True` + Russian roulette for resolving faint ($10^{-4}$–$10^{-6}$) optical ghosts and multi-bounce stray light.
+### [x] ZWO ASI2600MM Pro + Ogma Z'Tilter Camera Model
+- **Implemented** (`telescope_sim/instruments/camera.py`, `telescope_sim/analysis/imaging.py`, integrated in `telescope_sim/instruments/quattro200p.py`, verified in `tests/test_phase6_phase7.py` and `scripts/demo_phase6_phase7.py`):
+  - [x] **Sony IMX571 mono APS-C active sensor**: 23.5 × 15.7 mm (28.3 mm diagonal), 6248 × 4176 pixels (3.76 µm pitch), wavelength-dependent QE (~91% peak) and realistic 8% specular + 1% diffuse silicon reflectivity (`silicon_sensor`) for sensor-to-window/filter ghosting.
+  - [x] **Protective AR window**: D60 × 2.0 mm AR-coated fused-silica window (`optical_flat_mesh`, `broadband_ar_coating`, blackened rim) with ~0.63 mm paraxial glass focus shift.
+  - [x] **Ogma Z'Tilter + camera body**: Zero-added-backfocus replacement for the stock 5 mm ZWO tilt plate (maintaining 17.5 mm flange focal distance) with configurable `tilt_u_arcmin` / `tilt_v_arcmin`, 90 mm OD camera body, and anodized internal sensor chamber.
+  - [x] **Native, binned & ROI imaging**: `bin_hits_to_sensor` (native 6248 × 4176 or configurable fast-iteration binning), `bin_hits_to_roi` (full-resolution 3.76 µm cropped star ROIs), `bin_attribution_to_sensor` (per-pixel direct/ghost/mechanical maps), and verified `use_weights=True` faint ghost resolution.
 
 ---
 
-## Phase 7 — Filter Wheel with LRGBSHO Filters
+## Phase 7 — Filter Wheel with LRGBSHO Filters & 12" Flocked Lens Hood *(Completed)*
 
-### [ ] ZWO EFW (7×36 mm) + LRGBSHO Filter Set
-- **Target reference specs**:
-  - **Filter wheel**: ZWO EFW 7×36 mm geometry (**20 mm** optical path thickness, 36 mm unmounted filters, ~2 mm fused-silica substrate, carousel aperture/baffle), fitting the 55 mm coma-corrector backfocus budget (`17.5 mm camera + 20 mm EFW + 17.5 mm spacers`, adjusted for ~0.67 mm glass focus shift).
-  - **Filters**:
-    - Broadband: **L** (UV/IR cut ~400–690 nm), **R**, **G**, **B**.
-    - Narrowband: **SII** (672.4 nm), **H$\alpha$** (656.3 nm), **OIII** (500.7 nm) with configurable bandpass (e.g., 3 nm or 7 nm FWHM).
-- **Plan**:
-  - [ ] Implement switchable filter-wheel slot selection (7 filters + open/empty slot) per simulation.
-  - [ ] Model dielectric transmission + out-of-band reflection on the filter substrate so realistic filter halos, focus shift, and angle-of-incidence effects in the f/4 cone are captured.
+### [x] ZWO 7×2" EFW + Antlia LRGB Dark & 4.5 nm EDGE SHO + Flocked M48 Spacer + 12" Flocked Lens Hood
+- **Implemented** (`telescope_sim/instruments/filter_wheel.py`, `telescope_sim/optics/surfaces.py`, `telescope_sim/instruments/quattro200p.py`, verified in `tests/test_phase6_phase7.py` and `scripts/demo_phase6_phase7.py`):
+  - [x] **ZWO 7×2" EFW & flocked adjustable M48 spacer**: 17.5 mm velvet-flocked adjustable M48 spacer + 20.0 mm ZWO 7×2" EFW (M54 ports, 2" M48×0.75 filter cell with 45 mm clear aperture, external wheel housing lobe) + 17.5 mm ASI2600MM/Ogma Z'Tilter = exact 55.0 mm mechanical backfocus, with `Quattro200PConfig.with_imaging_train(..., auto_focus=True)` automatically compensating the ~1.26 mm combined glass focus shift.
+  - [x] **Antlia 7-filter set + open slot** (`ANTLIA_FILTER_SET`, switchable per simulation):
+    - **Antlia LRGB Dark series** (2.0 mm quartz, OD4.5 blocking, ≥96–97.5% peak T): `L` (390–710 nm), `R` (595–705 nm), `G` (495–605 nm), `B` (410–505 nm).
+    - **Antlia 4.5 nm EDGE narrowband** (2.0 mm quartz, OD5 blocking, ~90% peak T): `SII` (671.6 nm), `Ha` (656.3 nm), `OIII` (500.7 nm), with `recommended_wavelengths_for_filter` (0.5 nm fine grid).
+  - [x] **Dielectric interference filter physics** (`interference_filter_surface`, `bandpass_transmission_curve`): `SURFACE_DICHROIC` (`transmissive=1`) with pure Snell refraction, out-of-band dielectric reflection (for filter halos/ghosts), and angle-of-incidence blue-shift ($\lambda_{\text{eff}}(\theta) = \lambda_0 \sqrt{1 - \sin^2\theta / n_{\text{eff}}^2}$) verified in the f/4 beam.
+  - [x] **Optional default-on 12" flocked lens hood** (`include_lens_hood: bool = True`): 304.8 mm (12") length, inner diameter equal to OTA tube outer diameter (238.0 mm), velvet-flocked interior (`velvet_flocking`), eliminating the 15°–45° Newtonian direct sky leak without vignetting APS-C.
 
 ---
 

@@ -83,6 +83,87 @@ def bin_hits_to_image(
     )
 
 
+def bin_hits_to_sensor(
+    hits: FocalPlaneHits,
+    camera: Optional[object] = None,
+    binning: int = 1,
+    use_weights: bool = False,
+) -> FocalPlaneImage:
+    """Bin detected sensor hits onto the IMX571 pixel array (native 6248x4176 or binned).
+
+    Args:
+        hits: ``FocalPlaneHits`` from ``capture_focal_plane``.
+        camera: Optional ``ASI2600MMConfig`` (defaults to 23.5x15.7 mm, 6248x4176 px).
+        binning: Integer pixel binning factor (``1`` = native 3.76 um 6248x4176,
+            ``12`` = ~520x348 fast stray-light/flat map, ``24`` = ~260x174, etc.).
+        use_weights: If True, accumulate photon ``weights`` (for Russian-roulette
+            weighted ghost/stray runs).
+    """
+    b = max(1, int(binning))
+    width_mm = float(getattr(camera, "sensor_width_mm", 23.5))
+    height_mm = float(getattr(camera, "sensor_height_mm", 15.7))
+    nx_full = int(getattr(camera, "n_pixels_u", 6248))
+    ny_full = int(getattr(camera, "n_pixels_v", 4176))
+    nx = max(1, nx_full // b)
+    ny = max(1, ny_full // b)
+    return bin_hits_to_image(
+        hits,
+        width_mm=width_mm,
+        height_mm=height_mm,
+        shape=(ny, nx),
+        use_weights=use_weights,
+    )
+
+
+def bin_hits_to_roi(
+    hits: FocalPlaneHits,
+    center_uv_mm: Tuple[float, float] = (0.0, 0.0),
+    roi_pixels: int = 128,
+    pixel_size_um: float = 3.76,
+    use_weights: bool = False,
+) -> FocalPlaneImage:
+    """Bin hits into a full-resolution (e.g. 3.76 um) cropped ROI around a star."""
+    n_px = max(2, int(roi_pixels))
+    span_mm = n_px * float(pixel_size_um) * 1e-3
+    return bin_hits_to_image(
+        hits,
+        width_mm=span_mm,
+        height_mm=span_mm,
+        shape=(n_px, n_px),
+        center_uv_mm=center_uv_mm,
+        use_weights=use_weights,
+    )
+
+
+def bin_attribution_to_sensor(
+    report: object,
+    camera: Optional[object] = None,
+    binning: int = 12,
+    use_weights: bool = False,
+) -> Dict[str, FocalPlaneImage]:
+    """Bin an ``AttributionReport`` onto a shared sensor pixel grid by light class.
+
+    Returns a dict with keys ``"total"``, ``"direct"``, ``"indirect"``,
+    ``"ghost"``, and ``"mechanical"``.
+    """
+    hits = report.hits
+    return {
+        "total": bin_hits_to_sensor(hits, camera=camera, binning=binning, use_weights=use_weights),
+        "direct": bin_hits_to_sensor(
+            hits.subset(report.direct_mask), camera=camera, binning=binning, use_weights=use_weights
+        ),
+        "indirect": bin_hits_to_sensor(
+            hits.subset(report.indirect_mask), camera=camera, binning=binning, use_weights=use_weights
+        ),
+        "ghost": bin_hits_to_sensor(
+            hits.subset(report.ghost_mask), camera=camera, binning=binning, use_weights=use_weights
+        ),
+        "mechanical": bin_hits_to_sensor(
+            hits.subset(report.mechanical_mask), camera=camera, binning=binning, use_weights=use_weights
+        ),
+    }
+
+
 def stretch_image(
     img: np.ndarray,
     mode: str = "asinh",

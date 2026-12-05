@@ -20,11 +20,16 @@ from telescope_sim.sources.illumination import field_angles_to_directions
 CATEGORY_STYLES: Dict[str, Tuple[str, float]] = {
     "mirror": ("#60a5fa", 1.0),
     "lens": ("#38bdf8", 0.75),
+    "filter": ("#c084fc", 0.8),
+    "window": ("#67e8f9", 0.7),
     "detector": ("#f97316", 1.0),
     "tube": ("#475569", 0.25),
+    "hood": ("#334155", 0.28),
     "baffle": ("#334155", 0.85),
     "spider": ("#94a3b8", 0.95),
     "focuser": ("#64748b", 0.65),
+    "efw": ("#3b4252", 0.75),
+    "camera": ("#dc2626", 0.8),
     "mechanical": ("#475569", 0.9),
 }
 
@@ -87,7 +92,7 @@ def trace_fan_rays(
                 keep_photons_end=True,
                 keep_flat_hits=False,
                 run_daq=False,
-                max_steps=24,
+                max_steps=40,
             )
         )
 
@@ -184,8 +189,9 @@ def plot_ota_cutaway(
                 ax_xz.plot(pts[:, 2], pts[:, 0], color=rc, lw=0.9, alpha=0.8, label=lbl if ri == 0 else None)
                 ax_zoom.plot(pts[:, 2], pts[:, 0], color=rc, lw=1.0, alpha=0.85, label=lbl if ri == 0 else None)
 
+    cam_margin = 95.0 if getattr(cfg, "camera", None) is not None else 35.0
     ax_xz.set_xlim(cfg.tube_z_min - 30.0, cfg.entrance_pupil_z + 25.0)
-    ax_xz.set_ylim(-155.0, cfg.detector_x + 35.0)
+    ax_xz.set_ylim(-155.0, cfg.detector_x + cam_margin)
     ax_xz.set_aspect("equal")
     ax_xz.set_xlabel("Optical Axis z (mm)")
     ax_xz.set_ylabel("Focuser Axis x (mm)")
@@ -203,8 +209,9 @@ def plot_ota_cutaway(
                    color="#fb923c", fontsize=8.5, arrowprops=dict(arrowstyle="->", color="#fb923c", lw=0.9))
 
     # --- Zoomed Focuser & Secondary View ---
+    zoom_margin = 95.0 if getattr(cfg, "camera", None) is not None else 25.0
     ax_zoom.set_xlim(cfg.z_secondary - 95.0, cfg.z_secondary + 95.0)
-    ax_zoom.set_ylim(-65.0, cfg.detector_x + 25.0)
+    ax_zoom.set_ylim(-65.0, cfg.detector_x + zoom_margin)
     ax_zoom.set_aspect("equal")
     ax_zoom.set_xlabel("Optical Axis z (mm)")
     ax_zoom.set_ylabel("Focuser Axis x (mm)")

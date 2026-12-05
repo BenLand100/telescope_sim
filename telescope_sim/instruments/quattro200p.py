@@ -30,9 +30,17 @@ from telescope_sim.geometry.meshes import (
 )
 from telescope_sim.geometry.train import OpticalTrain
 from telescope_sim.geometry.transforms import RigidTransform, rotation_y
+from telescope_sim.instruments.camera import (
+    ASI2600MMConfig,
+    add_camera_to_train,
+)
 from telescope_sim.instruments.coma_corrector import (
     ComaCorrectorConfig,
     add_coma_corrector_to_train,
+)
+from telescope_sim.instruments.filter_wheel import (
+    EFWConfig,
+    add_efw_to_train,
 )
 from telescope_sim.optics.materials import (
     DEFAULT_WAVELENGTHS,
@@ -100,6 +108,12 @@ class Quattro200PConfig:
     primary_mask_thickness: float = 2.0
     rear_light_seal: bool = True
 
+    # --- Optional 12" flocked lens hood / dew shield (default ON) ---
+    include_lens_hood: bool = True
+    lens_hood_length_mm: float = 304.8  # 12 inches past front of OTA tube
+    lens_hood_wall_thickness: float = 2.5
+    lens_hood_interior: str = "flocking"  # "flocking", "matte_black", or "ideal_absorber"
+
     # --- 2" Focuser & drawtube (Sky-Watcher 2" Linear Power geometry) ---
     include_focuser: bool = True
     focal_plane_x: float = 258.0  # distance from optical axis to nominal bare focus (z_sec = 542 mm)
@@ -112,8 +126,10 @@ class Quattro200PConfig:
     drawtube_base_shoulder_x: float = 180.0
     focuser_travel_mm: float = 25.0  # +x outward travel from racked-in position
 
-    # --- Optional 2" 4-element coma corrector ---
+    # --- Optional 2" 4-element coma corrector, ZWO 7x2" EFW, and ASI2600MM camera ---
     coma_corrector: Optional[ComaCorrectorConfig] = None
+    filter_wheel: Optional[EFWConfig] = None
+    camera: Optional[ASI2600MMConfig] = None
 
     # --- Focal plane detector ---
     focal_plane_offset_mm: float = 0.0  # defocus along +x relative to nominal focus
@@ -153,7 +169,56 @@ class Quattro200PConfig:
         return self.corrector_shoulder_x - self.coma_corrector.shoulder_z_mm
 
     @property
+    def tube_outer_diameter(self) -> float:
+        return self.tube_inner_diameter + 2.0 * self.tube_wall_thickness
+
+    @property
+    def lens_hood_z_min(self) -> float:
+        return self.tube_z_max + (4.0 if self.include_front_ring else 0.0)
+
+    @property
+    def lens_hood_z_max(self) -> float:
+        if self.include_tube and self.include_lens_hood:
+            return self.lens_hood_z_min + self.lens_hood_length_mm
+        return self.tube_z_max
+
+    @property
+    def total_glass_focus_shift_mm(self) -> float:
+        """Combined paraxial focus shift from active EFW filter + camera AR window."""
+        shift = 0.0
+        if self.filter_wheel is not None:
+            shift += self.filter_wheel.filter_focus_shift_mm
+        if self.camera is not None:
+            shift += self.camera.window_focus_shift_mm
+        return shift
+
+    @property
+    def efw_front_x(self) -> Optional[float]:
+        if self.filter_wheel is None:
+            return None
+        if self.coma_corrector is not None:
+            return self.corrector_shoulder_x
+        return self.drawtube_x_max
+
+    @property
+    def camera_flange_x(self) -> Optional[float]:
+        if self.camera is None:
+            return None
+        if self.filter_wheel is not None:
+            return self.efw_front_x + self.filter_wheel.total_length_mm + self.focal_plane_offset_mm
+        if self.coma_corrector is not None:
+            return (
+                self.corrector_shoulder_x
+                + self.coma_corrector.backfocus_mm
+                - self.camera.flange_focal_distance_mm
+                + self.focal_plane_offset_mm
+            )
+        return self.focal_plane_x - self.camera.flange_focal_distance_mm + self.focal_plane_offset_mm
+
+    @property
     def detector_x(self) -> float:
+        if self.camera is not None:
+            return self.camera_flange_x + self.camera.flange_focal_distance_mm
         if self.coma_corrector is not None:
             return (
                 self.corrector_shoulder_x
@@ -180,9 +245,58 @@ class Quattro200PConfig:
             kwargs["focuser_travel_mm"] = (x_shoulder + cc.insertion_offset_mm) - base_shoulder
         return cls(coma_corrector=cc, **kwargs)
 
+    @classmethod
+    def with_imaging_train(
+        cls,
+        active_filter: str = "L",
+        corrector: Optional[ComaCorrectorConfig] = None,
+        filter_wheel: Optional[EFWConfig] = None,
+        camera: Optional[ASI2600MMConfig] = None,
+        auto_focus: bool = True,
+        **kwargs,
+    ) -> "Quattro200PConfig":
+        """Build the complete Quattro 200P imaging train at nominal focus.
+
+        Assembles: 12" flocked lens hood (default ON) + 4-element coma corrector +
+        17.5 mm flocked M48 spacer + ZWO 7x2" EFW (Antlia LRGB Dark / 4.5 nm EDGE SHO) +
+        ZWO ASI2600MM Pro + zero-backfocus Ogma Z'Tilter.
+        """
+        cc = ComaCorrectorConfig() if corrector is None else corrector
+        efw = EFWConfig(active_filter=active_filter) if filter_wheel is None else filter_wheel
+        cam = ASI2600MMConfig() if camera is None else camera
+
+        focal_length = kwargs.get("focal_length", 800.0)
+        focal_plane_x = kwargs.get("focal_plane_x", 258.0)
+        base_shoulder = kwargs.get("drawtube_base_shoulder_x", 180.0)
+        if "focuser_travel_mm" not in kwargs:
+            z_sec = focal_length - focal_plane_x
+            x_l1 = cc.nominal_primary_to_l1_mm - z_sec
+            x_shoulder = x_l1 + cc.shoulder_z_mm
+            # Mechanical stack from M48 shoulder to sensor vs nominal 55.0 mm backfocus
+            mech_bf = efw.total_length_mm + cam.flange_focal_distance_mm
+            glass_shift = efw.filter_focus_shift_mm + cam.window_focus_shift_mm
+            # Paraxial glass shift pushes focus outward by +glass_shift; if mech_bf == 55.0 mm,
+            # racking focuser outward by +(glass_shift - (mech_bf - nominal_bf)) lands at best focus.
+            delta_travel = (
+                (glass_shift - (mech_bf - cc.nominal_backfocus_mm))
+                if auto_focus
+                else 0.0
+            )
+            kwargs["focuser_travel_mm"] = (
+                (x_shoulder + cc.insertion_offset_mm) - base_shoulder + delta_travel
+            )
+        return cls(
+            coma_corrector=cc,
+            filter_wheel=efw,
+            camera=cam,
+            detector_width_u=cam.sensor_width_mm,
+            detector_height_v=cam.sensor_height_mm,
+            **kwargs,
+        )
+
     @property
     def entrance_pupil_z(self) -> float:
-        return self.tube_z_max + 20.0
+        return self.lens_hood_z_max + 20.0
 
     @property
     def f_number(self) -> float:
@@ -215,6 +329,16 @@ def _select_edge_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
     if cfg.mirror_edges == "bare":
         return bare_glass_edge(wavelengths)
     raise ValueError(f"Unknown mirror_edges: {cfg.mirror_edges!r}")
+
+
+def _select_hood_surface(cfg: Quattro200PConfig, wavelengths: np.ndarray):
+    if cfg.tube_interior == "ideal_absorber" or cfg.lens_hood_interior == "ideal_absorber":
+        return ideal_absorber(wavelengths, name="lens_hood_ideal")
+    if cfg.lens_hood_interior == "flocking":
+        return velvet_flocking(wavelengths, name="lens_hood_flocking")
+    if cfg.lens_hood_interior == "matte_black":
+        return matte_black_paint(wavelengths, name="lens_hood_matte")
+    raise ValueError(f"Unknown lens_hood_interior: {cfg.lens_hood_interior!r}")
 
 
 def _make_color(alpha_hex: int, rgb_hex: int) -> int:
@@ -428,6 +552,24 @@ def build_quattro200p(
                 category="baffle",
             )
 
+        # Optional 12" flocked lens hood / dew shield (ID = OTA tube OD, default ON)
+        if cfg.include_lens_hood and cfg.lens_hood_length_mm > 0.0:
+            r_hood_in = r_tube_out
+            r_hood_out = r_hood_in + cfg.lens_hood_wall_thickness
+            hood_surf = _select_hood_surface(cfg, wls)
+            hood_color = _make_color(cfg.tube_alpha_hex, 0x1A222E)
+            train.add_component(
+                "lens_hood",
+                Solid(
+                    hollow_cylinder_mesh(
+                        r_hood_in, r_hood_out,
+                        cfg.lens_hood_z_min, cfg.lens_hood_z_max, n_phi=96,
+                    ),
+                    metal, vac, surface=hood_surf, color=hood_color,
+                ),
+                category="hood",
+            )
+
         # Internal knife-edge baffles along the main tube (between primary and focuser port)
         if cfg.include_baffles and cfg.n_baffles > 0:
             r_baf_in = 0.5 * cfg.baffle_inner_diameter
@@ -495,8 +637,8 @@ def build_quattro200p(
         )
 
     # --- 6b. Optional 2" 4-element coma corrector ---
+    rot_z_to_x = rotation_y(0.5 * np.pi)
     if cfg.coma_corrector is not None:
-        rot_z_to_x = rotation_y(0.5 * np.pi)
         cc_origin = np.array([cfg.corrector_front_x, 0.0, z_sec], dtype=np.float32)
         add_coma_corrector_to_train(
             train,
@@ -505,21 +647,40 @@ def build_quattro200p(
             ambient_material=vac,
         )
 
-    # --- 7. Focal-plane detector (perpendicular to +x, local x->-z, local y->y) ---
-    # Local rect_plane_mesh has width along local x, height along local y, normal +z.
-    # Under R_y(-90 deg): local +z -> -x (facing incoming light from secondary),
-    # local +x -> +z (so detector u = z - z_sec!), local +y -> +y (v = y!).
-    det_rot = rotation_y(-0.5 * np.pi)
-    det_disp = np.array([cfg.detector_x, 0.0, z_sec], dtype=np.float32)
-    det_mesh = rect_plane_mesh(cfg.detector_width_u, cfg.detector_height_v, z=0.0, normal_sign=1)
-    train.add_component(
-        "focal_plane",
-        Solid(det_mesh, vac, vac, surface=det_surf, color=_make_color(0x00, 0xFF6B35)),
-        transform=RigidTransform(det_rot, det_disp),
-        nominal_mask=int(SURFACE_DETECT),
-        is_detector=True,
-        category="detector",
-    )
+    # --- 6c. Optional flocked M48 spacer + ZWO 7x2" EFW + Antlia filter ---
+    if cfg.filter_wheel is not None:
+        efw_origin = np.array([cfg.efw_front_x, 0.0, z_sec], dtype=np.float32)
+        add_efw_to_train(
+            train,
+            config=cfg.filter_wheel,
+            mount_transform=RigidTransform(rot_z_to_x, efw_origin),
+            ambient_material=vac,
+        )
+
+    # --- 7. Camera (ZWO ASI2600MM + Ogma Z'Tilter) or bare focal-plane detector ---
+    if cfg.camera is not None:
+        cam_origin = np.array([cfg.camera_flange_x, 0.0, z_sec], dtype=np.float32)
+        add_camera_to_train(
+            train,
+            config=cfg.camera,
+            mount_transform=RigidTransform(rot_z_to_x, cam_origin),
+            ambient_material=vac,
+        )
+    else:
+        # Local rect_plane_mesh has width along local x, height along local y, normal +z.
+        # Under R_y(-90 deg): local +z -> -x (facing incoming light from secondary),
+        # local +x -> +z (so detector u = z - z_sec!), local +y -> +y (v = y!).
+        det_rot = rotation_y(-0.5 * np.pi)
+        det_disp = np.array([cfg.detector_x, 0.0, z_sec], dtype=np.float32)
+        det_mesh = rect_plane_mesh(cfg.detector_width_u, cfg.detector_height_v, z=0.0, normal_sign=1)
+        train.add_component(
+            "focal_plane",
+            Solid(det_mesh, vac, vac, surface=det_surf, color=_make_color(0x00, 0xFF6B35)),
+            transform=RigidTransform(det_rot, det_disp),
+            nominal_mask=int(SURFACE_DETECT),
+            is_detector=True,
+            category="detector",
+        )
 
     if build_bvh:
         train.build(update_bvh_cache=False)

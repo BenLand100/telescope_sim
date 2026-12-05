@@ -550,6 +550,54 @@ def cylinder_mesh(
     )
 
 
+def optical_flat_mesh(
+    radius: float,
+    z_min: float,
+    z_max: float,
+    n_phi: int = 96,
+) -> Tuple[Mesh, np.ndarray]:
+    """Closed flat circular optical plate (window/filter) with per-triangle region tags.
+
+    Returns ``(mesh, tags)`` where ``tags`` has values ``"front"`` (``z = z_min``,
+    outward normal ``-z``), ``"back"`` (``z = z_max``, outward normal ``+z``), and
+    ``"rim"`` (cylindrical edge at ``r = radius``).
+    """
+    if radius <= 0.0 or z_max <= z_min:
+        raise ValueError("Require radius > 0 and z_max > z_min")
+
+    phis = np.linspace(0.0, 2.0 * np.pi, n_phi, endpoint=False)
+    cos_p = np.cos(phis)
+    sin_p = np.sin(phis)
+
+    verts = [[0.0, 0.0, z_min], [0.0, 0.0, z_max]]
+    for j in range(n_phi):
+        verts.append([radius * cos_p[j], radius * sin_p[j], z_min])
+    for j in range(n_phi):
+        verts.append([radius * cos_p[j], radius * sin_p[j], z_max])
+
+    tris = []
+    tags = []
+    rb = 2
+    rt = 2 + n_phi
+    for j in range(n_phi):
+        jn = (j + 1) % n_phi
+        tris.append([0, rb + jn, rb + j])
+        tags.append("front")
+        tris.append([1, rt + j, rt + jn])
+        tags.append("back")
+        tris.append([rb + j, rb + jn, rt + jn])
+        tags.append("rim")
+        tris.append([rb + j, rt + jn, rt + j])
+        tags.append("rim")
+
+    mesh = Mesh(
+        np.asarray(verts, dtype=np.float32),
+        np.asarray(tris, dtype=np.int32),
+        remove_null_triangles=False,
+    )
+    return mesh, np.asarray(tags)
+
+
 def knife_edge_baffle_mesh(
     inner_radius: float,
     outer_radius: float,

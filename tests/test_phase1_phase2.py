@@ -112,6 +112,7 @@ class TestPhase2Quattro200P(unittest.TestCase):
             include_mirror_clips=False,
             include_primary_mask=False,
             include_baffles=False,
+            include_lens_hood=False,
             focuser_travel_mm=30.0,
             detector_width_u=40.0,
             detector_height_v=40.0,

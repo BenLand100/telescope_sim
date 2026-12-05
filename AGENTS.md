@@ -6,9 +6,9 @@ This file bootstraps agent sessions working in the `telescope_sim` repository.
 
 - Root git repo: `.` (`telescope_sim`)
 - `IDEAS.md`: project board and phased roadmap for the telescope analyzer and supporting Chroma enhancements.
-- `telescope_sim/`: telescope optical/mechanical models (`optics/`, `geometry/`, `instruments/`, `sources/`, `analysis/`), Sky-Watcher Quattro 200P OTA + 4-element GPU-style coma corrector, GPU illumination drivers, focal-plane imaging/diagnostics, direct/indirect stray-light & ghost attribution, 3D origin mapping, wave-optics diffraction PSF, and geometry visualizers.
-- `scripts/`: runnable CLI tools (`scripts/view_quattro.py` for Chroma's interactive GPU 3D viewer, `scripts/demo_quattro_showcase.py` for the Phase 1–3 visual showcase, `scripts/demo_phase4_phase5.py` for Phase 4–5 stray-light attribution & 4-element coma corrector showcase).
-- `tests/`: unit & physics verification tests for `telescope_sim/` (`tests/test_phase1_phase2.py`, `tests/test_phase3.py`, `tests/test_phase4_phase5.py`).
+- `telescope_sim/`: telescope optical/mechanical models (`optics/`, `geometry/`, `instruments/`, `sources/`, `analysis/`), Sky-Watcher Quattro 200P OTA + default-on 12" flocked lens hood + 4-element GPU-style coma corrector + 17.5 mm flocked M48 spacer + ZWO 7×2" EFW (Antlia LRGB Dark & 4.5 nm EDGE SHO) + ZWO ASI2600MM Pro / Ogma Z'Tilter, GPU illumination drivers, focal-plane/sensor imaging & diagnostics, direct/indirect stray-light & ghost attribution, 3D origin mapping, wave-optics diffraction PSF, and geometry visualizers.
+- `scripts/`: runnable CLI tools (`scripts/view_quattro.py` for Chroma's interactive GPU 3D viewer with `--coma-corrector`, `--imaging-train`, `--filter`, `--no-hood`, `scripts/demo_quattro_showcase.py` for Phase 1–3, `scripts/demo_phase4_phase5.py` for Phase 4–5, `scripts/demo_phase6_phase7.py` for Phase 6–7 full imaging train & lens hood showcase).
+- `tests/`: unit & physics verification tests for `telescope_sim/` (`tests/test_phase1_phase2.py`, `tests/test_phase3.py`, `tests/test_phase4_phase5.py`, `tests/test_phase6_phase7.py`).
 - `chroma/`: git submodule containing **Chroma 0.6** (GPU-accelerated optical photon Monte Carlo), installed in editable mode into `chroma_venv/`. Modifying `chroma/` is expected and encouraged as needed; commit changes inside `chroma/` before updating the submodule pointer in the root repo. Legacy container recipes live in `chroma/containers/`.
 - `chroma_venv/`: local Python 3.14 virtual environment (untracked; do not commit).
 - `test_optical_transport.py`: fast end-to-end optical transport verification script (Fresnel transmission/reflection through a glass slab, transit times, and detector channel hits).
@@ -61,6 +61,10 @@ Run from the repository root:
 - **Phase 4–5 stray-light attribution & coma corrector showcase** (~12s; outputs under `outputs/phase4_phase5_showcase/`):
   ```bash
   ./chroma_venv/bin/python scripts/demo_phase4_phase5.py
+  ```
+- **Phase 6–7 full imaging train & 12" flocked lens hood showcase** (~12s; outputs under `outputs/phase6_phase7_showcase/`):
+  ```bash
+  ./chroma_venv/bin/python scripts/demo_phase6_phase7.py
   ```
 - **End-to-end optical transport smoke test** (~2s):
   ```bash

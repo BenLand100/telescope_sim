@@ -22,6 +22,22 @@ def main():
         help="Include the 4-element GPU coma corrector installed in the 2\" focuser",
     )
     parser.add_argument(
+        "--imaging-train",
+        action="store_true",
+        help="Include full imaging train: 4-element CC + 17.5mm flocked M48 spacer + ZWO 7x2\" EFW + ASI2600MM + Ogma Z'Tilter",
+    )
+    parser.add_argument(
+        "--filter",
+        type=str,
+        default="L",
+        help="Active Antlia filter slot for --imaging-train (L, R, G, B, SII, Ha, OIII, open; default: L)",
+    )
+    parser.add_argument(
+        "--no-hood",
+        action="store_true",
+        help="Disable the default-on 12\" flocked lens hood",
+    )
+    parser.add_argument(
         "--cc-only",
         action="store_true",
         help="View only the 4-element coma corrector assembly by itself",
@@ -81,9 +97,24 @@ def main():
         train = OpticalTrain()
         add_coma_corrector_to_train(train, config=cc_cfg)
         train.build(update_bvh_cache=False)
+    elif args.imaging_train:
+        kwargs = dict(
+            include_tube=not args.no_tube,
+            include_lens_hood=not args.no_hood,
+            tube_alpha_hex=args.tube_alpha,
+        )
+        if args.focuser_travel is not None:
+            kwargs["focuser_travel_mm"] = args.focuser_travel
+        cfg = Quattro200PConfig.with_imaging_train(
+            active_filter=args.filter,
+            corrector=cc_cfg,
+            **kwargs,
+        )
+        train = build_quattro200p(cfg, build_bvh=True)
     elif args.coma_corrector:
         kwargs = dict(
             include_tube=not args.no_tube,
+            include_lens_hood=not args.no_hood,
             tube_alpha_hex=args.tube_alpha,
         )
         if args.focuser_travel is not None:
@@ -93,6 +124,7 @@ def main():
     else:
         cfg = Quattro200PConfig(
             include_tube=not args.no_tube,
+            include_lens_hood=not args.no_hood,
             focuser_travel_mm=15.0 if args.focuser_travel is None else args.focuser_travel,
             tube_alpha_hex=args.tube_alpha,
         )
