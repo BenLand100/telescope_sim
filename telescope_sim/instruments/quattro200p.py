@@ -66,19 +66,20 @@ class Quattro200PConfig:
     primary_n_phi: int = 256
     smooth_normals: bool = True
 
-    # --- Secondary mirror ---
+    # --- Secondary mirror & CNC spider stem ---
     secondary_minor_axis: float = 70.0
     secondary_thickness: float = 12.0
     secondary_bevel_width: float = 0.5
     secondary_offset_mm: float = 4.375  # away from focuser (-x) & toward primary (-z)
-    secondary_holder_radius: float = 22.0
-    secondary_holder_length: float = 42.0
+    secondary_holder_radius: float = 12.5  # 25 mm diameter stem
+    secondary_holder_length: Optional[float] = None  # None => span from secondary back to spider hub (~90-100 mm)
 
-    # --- Spider ---
+    # --- Machined 4-vane spider ---
     include_spider: bool = True
     spider_n_vanes: int = 4
-    spider_thickness: float = 0.8
-    spider_height: float = 25.0
+    spider_thickness: float = 2.5
+    spider_height: float = 20.0
+    spider_front_recess_mm: float = 30.0  # distance from tube_z_max to front edge of vanes
     spider_angle_offset_deg: float = 0.0  # 0 deg => vanes along +/-X, +/-Y
 
     # --- OTA tube & baffles ---
@@ -292,26 +293,28 @@ def build_quattro200p(
         category="mirror",
     )
 
-    # --- 3. Secondary holder & 4-vane spider ---
+    # --- 3. Secondary holder stem & machined 4-vane spider ---
     if cfg.include_spider:
-        # Back face of 45-deg sheared secondary reaches z_sec + r_holder + thickness*sqrt(2)
-        holder_z_min = z_sec + cfg.secondary_holder_radius + cfg.secondary_thickness * np.sqrt(2.0) + 1.0
-        holder_z_max = holder_z_min + cfg.secondary_holder_length
+        vane_z_max = cfg.tube_z_max - cfg.spider_front_recess_mm
+        vane_z_center = vane_z_max - 0.5 * cfg.spider_height
+        # Back face of 45-deg sheared secondary reaches z_sec + thickness*sqrt(2) + r_holder
+        holder_z_min = z_sec + cfg.secondary_thickness * np.sqrt(2.0) + cfg.secondary_holder_radius + 0.5
+        if cfg.secondary_holder_length is None:
+            holder_z_max = max(vane_z_max, holder_z_min + 10.0)
+        else:
+            holder_z_max = holder_z_min + cfg.secondary_holder_length
         holder_mesh = cylinder_mesh(
             radius=cfg.secondary_holder_radius,
             z_min=holder_z_min,
             z_max=holder_z_max,
             n_phi=48,
         )
-        # Shift holder to match secondary offset in x
-        holder_mesh.vertices[:, 0] -= cfg.secondary_offset_mm
         train.add_component(
             "secondary_holder",
             Solid(holder_mesh, metal, vac, surface=anodized_surf, color=_make_color(0x00, 0x353A42)),
             category="spider",
         )
 
-        vane_z_center = holder_z_max - 0.5 * cfg.spider_height - 2.0
         vane_mesh = spider_vanes_mesh(
             inner_radius=cfg.secondary_holder_radius - 1.0,
             outer_radius=r_tube_in,
