@@ -177,6 +177,24 @@ class TestPhase6CameraASI2600MM(unittest.TestCase):
         self.assertGreater(report.ghost_flux, 0.0)
         # Optical ghosts from lenses, filter, window, or sensor should be much fainter than direct
         self.assertLess(report.ghost_fraction, 0.05)
+        # Ghost-pair attribution resolves filter/window/lens pairs directly in weighted mode
+        pair_labels = {gp.label for gp in report.ghost_pairs}
+        self.assertIn("camera_window -> efw_filter_L", pair_labels)
+        self.assertIn("efw_filter_L -> efw_filter_L", pair_labels)
+
+        # In unweighted Monte Carlo, silicon's 8% specular reflectivity also reflects off
+        # focal_plane and returns from efw_filter_L / camera_window.
+        with Simulation(train.detector, seed=6031, wavelengths=train.wavelengths) as sim2:
+            ph2 = single_star(250_000, cfg, theta_x_deg=0.0, theta_y_deg=0.0, wavelength=550.0, seed=6031)
+            hits2 = capture_focal_plane(
+                sim2, ph2, cfg,
+                record_attribution=True,
+                solid_nominal_masks=train.solid_nominal_masks(),
+                use_weights=False,
+            )
+        report2 = classify_hits(hits2, train, use_weights=False)
+        pair_labels2 = {gp.label for gp in report2.ghost_pairs}
+        self.assertIn("focal_plane -> efw_filter_L", pair_labels2)
 
     def test_ogma_tilter_asymmetric_corner_defocus(self):
         """Non-zero Ogma Z'Tilter tilt creates asymmetric focus between +u and -u corners."""

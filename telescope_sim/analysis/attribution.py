@@ -39,6 +39,24 @@ class ComponentContribution:
 
 
 @dataclass
+class GhostPairContribution:
+    """Optical ghost flux attributed to a ``first_stray -> last_stray`` surface pair."""
+
+    first_name: str
+    last_name: str
+    first_solid_id: int
+    last_solid_id: int
+    count: int
+    weighted_flux: float
+    fraction_of_total: float
+    fraction_of_ghosts: float
+
+    @property
+    def label(self) -> str:
+        return f"{self.first_name} -> {self.last_name}"
+
+
+@dataclass
 class AttributionReport:
     """Classified direct, optical-ghost, and mechanical stray-light breakdown."""
 
@@ -53,6 +71,7 @@ class AttributionReport:
     by_category: Dict[str, float]
     solid_id_to_name: Dict[int, str]
     solid_id_to_category: Dict[int, str]
+    ghost_pairs: List[GhostPairContribution] = None
 
     @property
     def direct_mask(self) -> np.ndarray:
@@ -106,6 +125,19 @@ class AttributionReport:
             return np.zeros(len(self.labels), dtype=bool)
         return self.indirect_mask & (attr.stray_solid == matching_ids[0])
 
+    def ghost_pair_mask(self, first_name: str, last_name: str) -> np.ndarray:
+        """Boolean mask of optical ghosts matching ``first_name -> last_name``."""
+        attr = self.hits.attribution
+        first_ids = [sid for sid, nm in self.solid_id_to_name.items() if nm == first_name]
+        last_ids = [sid for sid, nm in self.solid_id_to_name.items() if nm == last_name]
+        if not first_ids or not last_ids or not hasattr(attr, "first_stray_solid"):
+            return np.zeros(len(self.labels), dtype=bool)
+        return (
+            self.ghost_mask
+            & (attr.first_stray_solid == first_ids[0])
+            & (attr.stray_solid == last_ids[0])
+        )
+
     def summary(self) -> str:
         lines = [
             f"Focal-Plane Light Attribution ({self.hits.n_detected} detected hits, "
@@ -122,6 +154,14 @@ class AttributionReport:
                     f"    - {c.name:28s} ({c.category:10s}): {c.weighted_flux:9.1f} "
                     f"({100.0 * c.fraction_of_indirect:5.1f}% of indirect, "
                     f"{100.0 * c.fraction_of_total:6.3f}% of total)"
+                )
+        if self.ghost_pairs:
+            lines.append("  Top optical ghost pairs (first -> last reflection):")
+            for gp in self.ghost_pairs[:8]:
+                lines.append(
+                    f"    - {gp.label:42s}: {gp.weighted_flux:9.1f} "
+                    f"({100.0 * gp.fraction_of_ghosts:5.1f}% of ghosts, "
+                    f"{100.0 * gp.fraction_of_total:6.3f}% of total)"
                 )
         return "\n".join(lines)
 
@@ -252,6 +292,36 @@ def classify_hits(
 
         by_comp.sort(key=lambda c: c.weighted_flux, reverse=True)
 
+    # Ghost-pair breakdown (first_stray_solid -> stray_solid) for optical ghosts
+    ghost_pairs: List[GhostPairContribution] = []
+    if n_det > 0 and ghost_flux > 0.0 and hasattr(attr, "first_stray_solid"):
+        g_mask = (labels == CLASS_OPTICAL_GHOST) & (attr.stray_solid >= 0) & (attr.first_stray_solid >= 0)
+        if np.any(g_mask):
+            fs = attr.first_stray_solid[g_mask].astype(np.int64)
+            ls = attr.stray_solid[g_mask].astype(np.int64)
+            gw = w[g_mask]
+            # Pack (first_id, last_id) into 64-bit keys for fast grouping
+            keys = (fs << 32) | (ls & 0xFFFFFFFF)
+            uniq_keys, inv = np.unique(keys, return_inverse=True)
+            for idx_k, k in enumerate(uniq_keys):
+                m_k = inv == idx_k
+                f_id = int(k >> 32)
+                l_id = int(k & 0xFFFFFFFF)
+                flx = float(np.sum(gw[m_k]))
+                ghost_pairs.append(
+                    GhostPairContribution(
+                        first_name=solid_id_to_name.get(f_id, f"solid_{f_id}"),
+                        last_name=solid_id_to_name.get(l_id, f"solid_{l_id}"),
+                        first_solid_id=f_id,
+                        last_solid_id=l_id,
+                        count=int(np.sum(m_k)),
+                        weighted_flux=flx,
+                        fraction_of_total=flx / total_flux if total_flux > 0.0 else 0.0,
+                        fraction_of_ghosts=flx / ghost_flux if ghost_flux > 0.0 else 0.0,
+                    )
+                )
+            ghost_pairs.sort(key=lambda g: g.weighted_flux, reverse=True)
+
     return AttributionReport(
         hits=hits,
         labels=labels,
@@ -264,6 +334,7 @@ def classify_hits(
         by_category=by_cat,
         solid_id_to_name=solid_id_to_name,
         solid_id_to_category=solid_id_to_cat,
+        ghost_pairs=ghost_pairs,
     )
 
 

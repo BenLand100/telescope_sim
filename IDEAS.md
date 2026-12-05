@@ -1,6 +1,6 @@
 # Project Board & Roadmap
 
-Living project board for building a GPU-accelerated optical **telescope analyzer** in `telescope_sim` powered by our CUDA Chroma 0.6 fork.
+Living project board for building a GPU-accelerated optical **telescope analyzer** in `telescope_sim` powered by our CUDA Chroma 0.7 fork.
 
 ---
 

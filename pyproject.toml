@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "telescope_sim"
 version = "0.1.0"
-description = "GPU-accelerated optical telescope analyzer powered by Chroma 0.6"
+description = "GPU-accelerated optical telescope analyzer powered by Chroma 0.7"
 requires-python = ">=3.10"
 
 [tool.setuptools.packages.find]
