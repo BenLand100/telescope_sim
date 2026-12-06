@@ -29,7 +29,7 @@ from telescope_sim.geometry.meshes import (
     spider_vanes_mesh,
 )
 from telescope_sim.geometry.train import OpticalTrain
-from telescope_sim.geometry.transforms import RigidTransform, rotation_y
+from telescope_sim.geometry.transforms import RigidTransform, rotation_x, rotation_y, rotation_z
 from telescope_sim.instruments.camera import (
     ASI2600MMConfig,
     add_camera_to_train,
@@ -135,6 +135,17 @@ class Quattro200PConfig:
     focal_plane_offset_mm: float = 0.0  # defocus along +x relative to nominal focus
     detector_width_u: float = 23.5      # along z (APS-C width)
     detector_height_v: float = 15.7     # along y (APS-C height)
+
+    # --- Optional mechanical misalignments / collimation perturbations (all 0.0 = nominal) ---
+    primary_tilt_x_arcmin: float = 0.0       # primary mirror tilt about +x (shifts beam along -v)
+    primary_tilt_y_arcmin: float = 0.0       # primary mirror tilt about +y (shifts beam along +u)
+    secondary_z_error_mm: float = 0.0        # axial z-offset error of secondary mirror (+z = toward front)
+    secondary_tilt_x_arcmin: float = 0.0     # secondary mirror tilt about +x
+    secondary_tilt_y_arcmin: float = 0.0     # secondary mirror tilt about +y
+    imaging_train_shift_u_mm: float = 0.0    # lateral shift of drawtube+CC+EFW+camera along +z (+u)
+    imaging_train_shift_v_mm: float = 0.0    # lateral shift of drawtube+CC+EFW+camera along +y (+v)
+    imaging_train_tilt_u_arcmin: float = 0.0 # tilt of drawtube+CC+EFW+camera about +y (pivoting at drawtube shoulder)
+    imaging_train_tilt_v_arcmin: float = 0.0 # tilt of drawtube+CC+EFW+camera about +z (pivoting at drawtube shoulder)
 
     # --- Surface / coating presets ---
     mirror_coating: str = "raq"            # "raq" or "ideal"
@@ -389,9 +400,13 @@ def build_quattro200p(
         np.uint32(_make_color(0x00, 0xA8D8FF)),
         np.uint32(_make_color(0x00, 0x4A6070)),
     )
+    prim_rot = rotation_y(np.deg2rad(cfg.primary_tilt_y_arcmin / 60.0)) @ rotation_x(
+        np.deg2rad(cfg.primary_tilt_x_arcmin / 60.0)
+    )
     train.add_component(
         "primary_mirror",
         Solid(prim_mesh, glass, vac, surface=prim_surfs, color=prim_colors),
+        transform=RigidTransform(prim_rot.astype(np.float32), np.zeros(3, dtype=np.float32)),
         nominal_mask=int(REFLECT_SPECULAR),
         category="mirror",
     )
@@ -409,9 +424,16 @@ def build_quattro200p(
         np.uint32(_make_color(0x00, 0x4A6070)),
     )
     # R_y(+135 deg) rotates local +z normal to (+1/sqrt(2), 0, -1/sqrt(2))
-    sec_rot = rotation_y(3.0 * np.pi / 4.0)
+    sec_tilt = rotation_y(np.deg2rad(cfg.secondary_tilt_y_arcmin / 60.0)) @ rotation_x(
+        np.deg2rad(cfg.secondary_tilt_x_arcmin / 60.0)
+    )
+    sec_rot = (sec_tilt @ rotation_y(3.0 * np.pi / 4.0)).astype(np.float32)
     sec_disp = np.array(
-        [-cfg.secondary_offset_mm, 0.0, z_sec - cfg.secondary_offset_mm],
+        [
+            -cfg.secondary_offset_mm,
+            0.0,
+            z_sec - cfg.secondary_offset_mm + cfg.secondary_z_error_mm,
+        ],
         dtype=np.float32,
     )
     train.add_component(
@@ -604,10 +626,24 @@ def build_quattro200p(
             )
 
     # --- 6. 2" Focuser housing & movable drawtube (axis along +x at z = z_sec) ---
+    train_y = cfg.imaging_train_shift_v_mm
+    train_z = z_sec + cfg.imaging_train_shift_u_mm
+    # Rigid-body tilt of the imaging train (drawtube + CC + EFW + camera) pivoting at
+    # the compression-ring / drawtube shoulder plane (x_pivot = drawtube_x_max).
+    tilt_u_rad = np.deg2rad(cfg.imaging_train_tilt_u_arcmin / 60.0)
+    tilt_v_rad = np.deg2rad(cfg.imaging_train_tilt_v_arcmin / 60.0)
+    train_tilt_rot = (rotation_z(tilt_v_rad) @ rotation_y(tilt_u_rad)).astype(np.float32)
+    train_pivot = np.array([cfg.drawtube_x_max, train_y, train_z], dtype=np.float32)
+    train_tilt_tf = RigidTransform(
+        rotation=train_tilt_rot,
+        translation=(train_pivot - train_tilt_rot @ train_pivot).astype(np.float32),
+    )
+
     if cfg.include_focuser:
         # Rotate local +z cylinder to align with +x: R_y(+90 deg) maps +z -> +x
         rot_z_to_x = rotation_y(0.5 * np.pi)
         foc_origin = np.array([0.0, 0.0, z_sec], dtype=np.float32)
+        dt_origin = np.array([0.0, train_y, train_z], dtype=np.float32)
 
         r_dt_in = 0.5 * cfg.drawtube_inner_diameter
         r_dt_out = 0.5 * cfg.drawtube_outer_diameter
@@ -632,38 +668,38 @@ def build_quattro200p(
         train.add_component(
             "focuser_drawtube",
             Solid(dt_mesh, metal, vac, surface=anodized_surf, color=_make_color(0xCC, 0x526070)),
-            transform=RigidTransform(rot_z_to_x, foc_origin),
+            transform=train_tilt_tf.compose(RigidTransform(rot_z_to_x, dt_origin)),
             category="focuser",
         )
 
     # --- 6b. Optional 2" 4-element coma corrector ---
     rot_z_to_x = rotation_y(0.5 * np.pi)
     if cfg.coma_corrector is not None:
-        cc_origin = np.array([cfg.corrector_front_x, 0.0, z_sec], dtype=np.float32)
+        cc_origin = np.array([cfg.corrector_front_x, train_y, train_z], dtype=np.float32)
         add_coma_corrector_to_train(
             train,
             config=cfg.coma_corrector,
-            mount_transform=RigidTransform(rot_z_to_x, cc_origin),
+            mount_transform=train_tilt_tf.compose(RigidTransform(rot_z_to_x, cc_origin)),
             ambient_material=vac,
         )
 
     # --- 6c. Optional flocked M48 spacer + ZWO 7x2" EFW + Antlia filter ---
     if cfg.filter_wheel is not None:
-        efw_origin = np.array([cfg.efw_front_x, 0.0, z_sec], dtype=np.float32)
+        efw_origin = np.array([cfg.efw_front_x, train_y, train_z], dtype=np.float32)
         add_efw_to_train(
             train,
             config=cfg.filter_wheel,
-            mount_transform=RigidTransform(rot_z_to_x, efw_origin),
+            mount_transform=train_tilt_tf.compose(RigidTransform(rot_z_to_x, efw_origin)),
             ambient_material=vac,
         )
 
     # --- 7. Camera (ZWO ASI2600MM + Ogma Z'Tilter) or bare focal-plane detector ---
     if cfg.camera is not None:
-        cam_origin = np.array([cfg.camera_flange_x, 0.0, z_sec], dtype=np.float32)
+        cam_origin = np.array([cfg.camera_flange_x, train_y, train_z], dtype=np.float32)
         add_camera_to_train(
             train,
             config=cfg.camera,
-            mount_transform=RigidTransform(rot_z_to_x, cam_origin),
+            mount_transform=train_tilt_tf.compose(RigidTransform(rot_z_to_x, cam_origin)),
             ambient_material=vac,
         )
     else:
@@ -671,12 +707,12 @@ def build_quattro200p(
         # Under R_y(-90 deg): local +z -> -x (facing incoming light from secondary),
         # local +x -> +z (so detector u = z - z_sec!), local +y -> +y (v = y!).
         det_rot = rotation_y(-0.5 * np.pi)
-        det_disp = np.array([cfg.detector_x, 0.0, z_sec], dtype=np.float32)
+        det_disp = np.array([cfg.detector_x, train_y, train_z], dtype=np.float32)
         det_mesh = rect_plane_mesh(cfg.detector_width_u, cfg.detector_height_v, z=0.0, normal_sign=1)
         train.add_component(
             "focal_plane",
             Solid(det_mesh, vac, vac, surface=det_surf, color=_make_color(0x00, 0xFF6B35)),
-            transform=RigidTransform(det_rot, det_disp),
+            transform=train_tilt_tf.compose(RigidTransform(det_rot, det_disp)),
             nominal_mask=int(SURFACE_DETECT),
             is_detector=True,
             category="detector",

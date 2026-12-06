@@ -266,9 +266,31 @@ def capture_focal_plane(
     end = ev.photons_end
     det_mask = (end.flags & SURFACE_DETECT) != 0
     det_indices = np.nonzero(det_mask)[0].astype(np.int32)
-    pos = end.pos[det_mask]
-    u_mm = (pos[:, 2] - cfg.z_secondary).astype(np.float64)
-    v_mm = pos[:, 1].astype(np.float64)
+    pos = end.pos[det_mask].astype(np.float64)
+    if (
+        abs(cfg.imaging_train_tilt_u_arcmin) > 1e-9
+        or abs(cfg.imaging_train_tilt_v_arcmin) > 1e-9
+    ):
+        from telescope_sim.geometry.transforms import rotation_y, rotation_z
+
+        tilt_u_rad = np.deg2rad(cfg.imaging_train_tilt_u_arcmin / 60.0)
+        tilt_v_rad = np.deg2rad(cfg.imaging_train_tilt_v_arcmin / 60.0)
+        rot = (rotation_z(tilt_v_rad) @ rotation_y(tilt_u_rad)).astype(np.float64)
+        pivot = np.array(
+            [
+                cfg.drawtube_x_max,
+                cfg.imaging_train_shift_v_mm,
+                cfg.z_secondary + cfg.imaging_train_shift_u_mm,
+            ],
+            dtype=np.float64,
+        )
+        # Inverse rotation maps world hit positions back to the tilted sensor's local pixel frame
+        rel = (pos - pivot) @ rot
+        u_mm = rel[:, 2]
+        v_mm = rel[:, 1]
+    else:
+        u_mm = pos[:, 2] - (cfg.z_secondary + cfg.imaging_train_shift_u_mm)
+        v_mm = pos[:, 1] - cfg.imaging_train_shift_v_mm
     weights = (
         end.weights[det_mask].astype(np.float64)
         if getattr(end, "weights", None) is not None
